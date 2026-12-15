@@ -1,4 +1,4 @@
-CUSTOM CHARACTERS 0.1 - jogadores novos para o Inazuma Fantasy
+CUSTOM CHARACTERS 1.0 - jogadores novos para o Inazuma Fantasy
 
   1. Descompacta tudo primeiro (a app não funciona dentro do zip), NÃO
      dentro da pasta mods do jogo (a app não é um mod) nem dentro de
