@@ -1,0 +1,36 @@
+CUSTOM CHARACTERS 0.1 - jugadores nuevos para Inazuma Fantasy
+
+  1. Descomprime todo primero (la app no funciona dentro del zip), NO dentro
+     de la carpeta mods del juego (la app no es un mod) ni dentro de
+     Program Files (ver abajo). Por ejemplo en C:\Games\Custom Characters.
+  2. Abre "Custom Characters.bat" (Microsoft Edge). Crea la carpeta "mods" a
+     su lado y, mientras la app está abierta, enlaza los mods que hagas con la
+     carpeta mods del juego. Ábrela siempre con el .bat, no solo el .html.
+  3. En la app, haz clic en "Elegir la carpeta «mods» de la app" y elige la
+     carpeta "mods" JUNTO a la app (no la del juego). Después pega la carpeta
+     "mods" del juego (la que está junto a nie.exe) en el cuadro que aparece y
+     haz clic en "Guardar la carpeta".
+  4. Haz clic en "Elegir la carpeta de las caras" y elige la carpeta "face"
+     que viene en el zip (una carpeta por personaje con los archivos de su
+     cara del juego). Es obligatoria: la lista muestra los personajes de esa
+     carpeta, con su imagen, y sus caras pueden tener otros colores de pelo,
+     ojos y piel.
+  5. Elige a la izquierda el personaje cuya cara tendrá el nuevo, luego el
+     cuerpo (solo cuerpos del mismo tamaño: una cara solo encaja en su
+     esqueleto), la altura, la piel, el accesorio, el personaje del que toma
+     la voz y la carta, el elemento, la posición, las estadísticas, las
+     supertécnicas y los textos. Haz clic en "Crear personaje".
+  6. Con el juego cerrado, haz clic en "Generar el mod" y activa
+     "Custom Characters" en el launcher. Tus personajes están en la pestaña
+     "Fantasy" del banco.
+
+  - La app solo escribe dentro de su carpeta mods (mods\CustomCharacters y los
+    mods creados con "+ Nuevo"). Nada sale de tu ordenador.
+  - Necesita Inazuma Fantasy 0.4.6 (VRFW 0.4.6) o más reciente.
+  - Antes de borrar un personaje en la app, sácalo de tus equipos.
+  - No uses el juego online ni el cross-save con mods.
+  - Program Files: Edge y Chrome no abren carpetas dentro de Program Files,
+    Program Files (x86), Windows o AppData. Pon la app (con su carpeta mods)
+    fuera de ellas, por ejemplo en C:\Games. El juego puede quedarse donde está.
+
+Código fuente (GPL-3.0): https://github.com/Jepegui/inazuma-custom-characters-mod

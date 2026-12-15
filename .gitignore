@@ -1,0 +1,10 @@
+# logs and system files
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store
+# release zips, the mods made while testing and the game's files (face): never in the repository
+*.zip
+app/mods/
+app/face/
+__pycache__/

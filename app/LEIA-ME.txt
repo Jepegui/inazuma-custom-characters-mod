@@ -1,0 +1,34 @@
+CUSTOM CHARACTERS 0.1 - jogadores novos para o Inazuma Fantasy
+
+  1. Descompacta tudo primeiro (a app não funciona dentro do zip), NÃO
+     dentro da pasta mods do jogo (a app não é um mod) nem dentro de
+     Program Files (ver abaixo). Por exemplo em C:\Games\Custom Characters.
+  2. Abre "Custom Characters.bat" (Microsoft Edge). Ele cria a pasta "mods"
+     ao lado e, enquanto a app está aberta, liga os mods que fizeres à pasta
+     mods do jogo. Abre sempre com o .bat, não só o .html.
+  3. Na app, clica em "Escolher a pasta «mods» da app" e escolhe a pasta
+     "mods" AO LADO da app (não a do jogo). Depois cola a pasta "mods" do
+     jogo (a que está ao lado do nie.exe) na caixa que aparece e clica em
+     "Guardar a pasta".
+  4. Clica em "Escolher a pasta das caras" e escolhe a pasta "face" que veio
+     no zip (uma pasta por personagem com os ficheiros da cara do jogo). É
+     obrigatória: a lista mostra as personagens dessa pasta, com a imagem, e
+     as caras delas podem ter outras cores de cabelo, olhos e pele.
+  5. Escolhe à esquerda a personagem cuja cara a nova vai ter, depois o corpo
+     (só corpos do mesmo tamanho: uma cara só encaixa no esqueleto dela), a
+     altura, a pele, o acessório, a personagem de quem fica com a voz e a
+     carta, o elemento, a posição, os stats, as técnicas e os textos. Clica em
+     "Criar personagem".
+  6. Com o jogo fechado, clica em "Gerar o mod" e liga "Custom Characters" no
+     launcher. As tuas personagens estão no separador "Fantasy" do banco.
+
+  - A app só escreve dentro da pasta mods dela (mods\CustomCharacters e os
+    mods criados com "+ Novo"). Nada sai do teu computador.
+  - Precisa do Inazuma Fantasy 0.4.6 (VRFW 0.4.6) ou mais recente.
+  - Antes de apagares uma personagem na app, tira-a das tuas equipas.
+  - Não uses o jogo online nem o cross-save com mods.
+  - Program Files: o Edge e o Chrome não abrem pastas dentro de Program Files,
+    Program Files (x86), Windows ou AppData. Põe a app (com a pasta mods dela)
+    fora delas, por exemplo em C:\Games. O jogo pode ficar onde está.
+
+Código-fonte (GPL-3.0): https://github.com/Jepegui/inazuma-custom-characters-mod

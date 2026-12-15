@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom Characters</title>
+<style>
+:root { --bg:#0f1524; --panel:#182033; --panel2:#1f2940; --line:#2c3854; --text:#e8edf7; --dim:#93a0bb; --acc:#ffb800; --ok:#3ccf7a; --err:#ff6b6b; }
+* { box-sizing:border-box; } [hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:baseline; }
+header select { width:auto; margin-left:auto; padding:5px 8px; }
+header b { font-size:20px; } header span { color:var(--dim); }
+main { display:grid; grid-template-columns:360px 1fr; gap:16px; padding:16px 22px; height:calc(100vh - 58px); }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; min-height:0; }
+aside { display:flex; flex-direction:column; gap:10px; }
+input, select, textarea { background:#0b1120; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 9px; font:inherit; }
+input[type=search], aside select { width:100%; }
+#list { flex:1; overflow:auto; display:flex; flex-direction:column; gap:4px; }
+.row { padding:5px 8px; border-radius:8px; background:var(--panel2); cursor:pointer; border:1px solid transparent; display:flex; align-items:center; gap:8px; }
+.row:hover { border-color:var(--line); } .row.on { border-color:var(--acc); }
+.row small { color:var(--dim); margin-left:auto; white-space:nowrap; }
+.ico { width:40px; height:40px; flex:none; border-radius:6px; background:#0b1120; }
+button { font:inherit; border-radius:8px; border:1px solid var(--line); background:var(--panel2); color:var(--text); padding:8px 14px; cursor:pointer; }
+button.primary { background:var(--acc); color:#1a1300; border-color:var(--acc); font-weight:700; }
+button.danger { color:var(--err); } button:disabled { opacity:.5; cursor:default; }
+section { display:flex; flex-direction:column; gap:14px; overflow:auto; }
+fieldset { border:1px solid var(--line); border-radius:10px; padding:10px 14px; max-width:900px; }
+legend { color:var(--acc); padding:0 6px; font-weight:600; }
+.grid { display:grid; grid-template-columns:150px 1fr; gap:8px 14px; align-items:center; }
+.grid label { color:var(--dim); }
+.stats { display:grid; grid-template-columns:repeat(4, auto 80px); gap:6px 10px; align-items:center; }
+.moves { display:grid; grid-template-columns:24px 1fr 80px; gap:6px 10px; align-items:center; }
+input[type=color] { width:56px; height:34px; border:none; background:none; padding:0; }
+canvas { border-radius:10px; border:1px solid var(--line); background:#0b1120; }
+.status { padding:8px 12px; border-radius:8px; background:var(--panel2); }
+.status.ok { color:var(--ok); } .status.err { color:var(--err); }
+.hint { color:var(--dim); font-size:13px; max-width:820px; }
+.modbar { display:grid; grid-template-columns:1fr auto auto; gap:6px; align-items:end; }
+.modbar label { display:grid; gap:4px; font-size:12px; color:var(--dim); }
+.empty { color:var(--dim); text-align:center; margin:auto; }
+.vwarn { padding:10px 14px; border-radius:8px; border:1px solid #f5b301; background:rgba(245,179,1,.12); color:#ffd666; font-weight:600; }
+#linkbar:not([hidden]) { display:flex; flex-direction:column; gap:4px; }
+#linkstate.err { color:var(--err); } #linkstate.ok { color:var(--ok); }
+h3 { margin:0 0 4px; font-size:15px; }
+.flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.sw { display:inline-block; width:22px; height:22px; border-radius:5px; border:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><b>Custom Characters</b><span id="sub"></span><select id="lang"><option value="en">English</option><option value="pt">Português</option><option value="es">Español</option></select></header>
+<main>
+  <aside class="panel">
+    <button id="pick" class="primary"></button>
+    <div id="where" class="hint"></div>
+    <div id="linkbar" hidden><p id="linkstate" class="hint" style="margin:0"></p><label class="hint" style="display:grid;gap:4px"><span id="gplbl"></span><span style="display:flex;gap:6px"><input id="gamepathin" style="flex:1;min-width:0" placeholder="C:\Program Files (x86)\Steam\steamapps\common\INAZUMA ELEVEN Victory Road\mods"><button id="gamepathsave"></button></span></label></div>
+    <button id="facepick" class="primary"></button>
+    <div id="facewhere" class="hint"></div>
+    <div class="modbar" id="modbar" hidden><label><span id="modlbl"></span><select id="modpick"></select></label><button id="modnew"></button><button id="modren"></button></div>
+    <div id="pfwarn" class="vwarn"></div>
+    <input id="search" type="search">
+    <div id="list"></div>
+  </aside>
+  <section class="panel">
+    <div id="editor"></div>
+    <div>
+      <h3 id="yours"></h3>
+      <div id="changes" style="display:flex;flex-direction:column;gap:4px"></div>
+    </div>
+    <div class="flex"><button id="write" class="primary" disabled></button><span class="hint" id="writehint"></span></div>
+    <div id="status" class="status" role="status" hidden></div>
+    <p class="hint" id="about"></p>
+  </section>
+</main>
+<!--SCRIPTS-->
+</body>
+</html>
