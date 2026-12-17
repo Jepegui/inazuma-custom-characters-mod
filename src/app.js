@@ -7,12 +7,15 @@ const SKN = s => T({ c000101: 'normal', c000201: 'small', c000301: 'tall', c0004
 const charLabel = c => c ? (c.name || c.code) : '';
 const ELS = ['fire', 'wind', 'forest', 'mountain', 'void'], POS = ['gk', 'df', 'mf', 'fw'];
 const ELN = e => T({ fire: 'Fire', wind: 'Wind', forest: 'Forest', mountain: 'Mountain', void: 'Void' }[e]);
-const STATS = ['kick', 'control', 'technique', 'pressure', 'physical', 'intelligence', 'agility', 'luck'];
-const STN = s => T({ kick: 'Kick', control: 'Control', technique: 'Technique', pressure: 'Pressure', physical: 'Physical', intelligence: 'Intelligence', agility: 'Agility', luck: 'Luck' }[s]);
+const STATS = ['kick', 'control', 'technique', 'pressure', 'physical', 'intelligence', 'agility', 'stamina', 'luck'];
+// VRFW 0.4.9 refuses a new card without its own stats, stamina included («has no … of its own»): every card writes them all,
+// the ones never set with these values (stamina ~200 as Inazuma Fantasy's characters)
+const statsOf = c => Object.fromEntries(STATS.map(s => [s, c && c.stats && c.stats[s] != null ? c.stats[s] : s === 'stamina' ? 200 : 250]));
+const STN = s => T({ kick: 'Kick', control: 'Control', technique: 'Technique', pressure: 'Pressure', physical: 'Physical', intelligence: 'Intelligence', agility: 'Agility', stamina: 'Stamina', luck: 'Luck' }[s]);
 
 // ---------- the mods folder and the mods made with the app
 const FIRST_MOD = 'CustomCharacters', TAG = '# CUSTOMCHARS ';
-const FILES_REV = 3;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
+const FILES_REV = 5;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
 let root = null, MOD = FIRST_MOD, allMods = [], state = null, cur = null;   // cur = { face (a CHARS entry), edit (a char of state) or null }
 const modName = (m = { folder: MOD, state }) => m.state.name || (m.folder === FIRST_MOD ? 'Custom Characters' : m.folder);
 const newUid = () => 'abcdefghijkmnpqrstuvwxyz'[Math.floor(Math.random() * 24)] + Math.random().toString(36).slice(2, 5).padEnd(3, '0');
@@ -194,9 +197,9 @@ function open(face, edit) {
       <label>${T('Own passive')}</label><span><input id="passive" type="search" autocomplete="off" style="width:100%" value="${p.passive ? esc(passText(p.passive).split('\n')[0]) + ' · ' + p.passive : ''}" placeholder="${esc(T('The card\'s character\'s (VictoryRoadDeluxe, «Own passives» on)'))}"><select id="passlist" size="6" style="width:100%" aria-label="${esc(T('Own passive'))}"></select><span class="hint" id="passtxt" style="white-space:pre-line"></span></span>
       <label>${T('Element')}</label><select id="el"><option value="">${T('The card\'s')}</option>${ELS.map(e => `<option value="${e}" ${p.el === e ? 'selected' : ''}>${ELN(e)}</option>`).join('')}</select>
       <label>${T('Position')}</label><select id="pos"><option value="">${T('The card\'s')}</option>${POS.map(e => `<option value="${e}" ${p.pos === e ? 'selected' : ''}>${e.toUpperCase()}</option>`).join('')}</select>
-      <label>${T('Stats (level 200)')}</label><label class="flex"><input type="checkbox" id="ston" ${p.stats ? 'checked' : ''}>${T('own stats')}</label>
+      <label>${T('Stats (level 200)')}</label><span></span>
     </div>
-    <div class="stats" id="stats" ${p.stats ? '' : 'hidden'}>${STATS.map(s => `<label class="hint">${STN(s)}</label><input type="number" id="st_${s}" min="1" max="999" value="${p.stats ? p.stats[s] : 250}">`).join('')}</div>
+    <div class="stats" id="stats">${STATS.map(s => `<label class="hint">${STN(s)}</label><input type="number" id="st_${s}" min="1" max="999" value="${statsOf(p)[s]}">`).join('')}</div>
     <p class="hint">${T('Moves: leave them all empty to keep the card\'s. The 9th is the keshin / totem slot.')}</p>
     <div class="moves">${[...Array(9).keys()].map(i => { const m = p.moves[i], mv = m && MOVE.get(m[0]); return `<span class="hint">${i + 1}</span><input id="mv${i}" list="movesdl" value="${mv ? esc(moveName(mv)) + ' · ' + mv.k : m ? m[0] : ''}"><input type="number" id="lv${i}" min="1" max="200" value="${m ? m[1] : i ? 10 * i : 1}">`; }).join('')}</div>
     <datalist id="movesdl">${movesOpt}</datalist></fieldset>
@@ -209,7 +212,6 @@ function open(face, edit) {
   ed.querySelector('h3').textContent = edit ? edit.name : T('New character with the head of {name}', { name: charLabel(face) });
   if (!document.getElementById('charsdl')) { const dl = document.createElement('datalist'); dl.id = 'charsdl'; dl.innerHTML = CHARS.filter(c => c.name && c.card).map(c => `<option value="${esc(c.name)} · ${c.code}"></option>`).join(''); document.body.append(dl); }
   const hv = () => { $('#heightv').textContent = (+$('#height').value).toFixed(2); }; hv(); $('#height').oninput = hv;
-  $('#ston').onchange = () => { $('#stats').hidden = !$('#ston').checked; };
   const pt = () => { const m = / · (\S+)$/.exec($('#passive').value.trim()), id = m && PASS.passives[m[1]] ? m[1] : PASS.chars[codeIn($('#voice').value)] || ''; $('#passtxt').textContent = id ? passText(id) : T('The card\'s character has no own passive.'); };
   // a list of its own: a browser's datalist does not open with thousands of entries
   const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), passives = [...new Map(Object.keys(PASS.passives).map(k => [passText(k), k]))].map(([t, k]) => [k, t.replace(/\n/g, ' · '), plain(t + ' ' + k)]).sort((a, b) => a[1].localeCompare(b[1]));
@@ -311,7 +313,7 @@ function save(face, edit) {
   const pv = $('#passive').value.trim(), passive = pv ? (/ · (\S+)$/.exec(pv) || [])[1] : ''; if (pv && !PASS.passives[passive]) { status(T('Own passive: choose it from the list, or leave it empty for the card\'s.'), 'err'); $('#passive').focus(); return; }
   const voice = codeIn($('#voice').value); if (!voice || !BY.get(voice).card) { status(T('Choose the voice and card from the list (a name · code): only characters with a card of their own.'), 'err'); $('#voice').focus(); return; }
   const moves = []; for (let i = 0; i < 9; i++) { const v = $('#mv' + i).value.trim(); if (!v) continue; const k = moveIn(v); if (!k) { status(T('Move {n}: choose it from the list.', { n: i + 1 }), 'err'); $('#mv' + i).focus(); return; } moves.push([k, Math.max(1, Math.min(200, +$('#lv' + i).value || 1))]); }
-  const stats = $('#ston').checked ? Object.fromEntries(STATS.map(s => [s, Math.max(1, Math.min(999, Math.round(+$('#st_' + s).value) || 1))])) : null;
+  const stats = Object.fromEntries(STATS.map(s => [s, Math.max(1, Math.min(999, Math.round(+$('#st_' + s).value) || 1))]));
   // a new character takes the lowest number no character has: a deleted one's (same key and row), so the team slot it left in a
   // save is filled again instead of staying an empty slot that cannot be moved
   let free = 1; while (state.chars.some(x => x.n === free)) free++;
@@ -344,6 +346,20 @@ const gameFileToml = path => `type = "VRFW.Game.File"\nschema = 1\n\n[[add]]\nga
 const bodyValue = b => /^0x/.test(b) ? b : tstr(b);
 const bodyCrc = b => /^0x/.test(b) ? b : hex32(HEAD.crc32(b));
 const FACE_DIR = '97_CUSTOM';
+// the miximax colour keys of a recoloured head (VRFW.Character.MiximaxPalette): VRFW only finds the head textures of the game's
+// own models, so without them a fusion with this character as the base fails («no head texture»)
+const mainHair = pal => pal.filter(g => g.tex === '20' && g.kind === 'hair').sort((a, b) => b.share - a.share)[0];
+function mxColours(pal, to, body) {
+  const fin = g => g ? (to[g.id] || hexOf(g.rgb)).toUpperCase() : '', face = fin(pal.find(g => g.kind === 'skin'));
+  return { hair: fin(mainHair(pal)), face, iris: fin(pal.find(g => g.kind === 'iris')), skin: (body || face).toUpperCase() };
+}
+// its painted zones, from the same groups the app recolours: face sheet (_10) green = skin, blue = irises, red = brows of the hair's
+// colour (November's: the same colour as the hair, as the palette rows join them); hair (_20) red = the hair
+function zonePng(lab, w, h, pal, k) {
+  const hair = mainHair(pal), d = new Uint8ClampedArray(w * h * 4), brow = g => hair && g.kind === 'face' && Math.hypot(...g.rgb.map((x, n) => x - hair.rgb[n])) < 8;
+  for (let i = 0; i < lab.length; i++) { const g = pal[lab[i]], c = !g ? null : k === '10' ? (g.kind === 'skin' ? [0, 255, 0] : g.kind === 'iris' ? [0, 0, 255] : brow(g) ? [255, 0, 0] : null) : g === hair ? [255, 0, 0] : null; if (c) d.set(c, 4 * i); d[4 * i + 3] = 255; }
+  const cv = new OffscreenCanvas(w, h); cv.getContext('2d').putImageData(new ImageData(d, w, h), 0, 0); return cv.convertToBlob({ type: 'image/png' });
+}
 async function rmEntry(parts) { try { await (await dirAt(parts.slice(0, -1))).removeEntry(parts.at(-1), { recursive: true }); } catch (e) { /* not there */ } }
 async function generate(auto) {
   if (!root || $('#write').dataset.busy) return false;
@@ -374,10 +390,13 @@ async function generate(auto) {
         + (skin ? `skin_color = "${skin.toUpperCase()}"\n` : '') + (c.acc ? `exmesh_1 = ${c.acc}\n` : '')
         + (c.look2 ? `head_mesh_path = "_face/${FACE_DIR}/${row}/${row}.g4md"  # Characters/Faces/${row}: a recoloured copy of ${c.face}\n` : '')
         + `\n[[add.cards]]\nid = "${idOf(c)}_card"\nfrom = "${c.voice}"\norder = ${5000 + c.n}\n` + (c.el ? `element = "${c.el}"\n` : '') + (c.pos ? `position = "${c.pos}"\n` : '')
-        + (c.stats ? `stats = { ${STATS.map(s => `${s} = ${c.stats[s]}`).join(', ')} }\n` : '')
+        + `stats = { ${Object.entries(statsOf(c)).map(([s, v]) => `${s} = ${v}`).join(', ')} }\n`
         + (c.moves.length ? `moves = [\n${c.moves.map(([k, l]) => `    { move = "${k}", level = ${l} },  # ${(MOVE.get(k) || { en: '' }).en}`).join('\n')}\n  ]\n` : '')
         // its own passive, as Inazuma Fantasy gives one to its characters: read only with VictoryRoadDeluxe and its «Own passives» on
         + (passOf(c) ? `\n[[add.embed]]\ntype = "VRFW.Passive"\nschema = 1\nif_mod = "VictoryRoadDeluxe"\nif_option = "VictoryRoadDeluxe.own_passives"\n\n[[add.embed.VRFW.Character]]\ncharacter = "${MOD}.${idOf(c)}"\npassive_of = "${/^c\d{8}(_\d{4})?/.exec(passOf(c))[0]}"  # ${passText(passOf(c)).split('\n')[0]}\n` : '');
+      if (c.look2) { const pal = await headPalette(c.face); if (pal) { const mx = mxColours(pal, targetsOf(c.look2, pal), skin);
+        chars += `\n# its miximax colours: as a partner it gives them, as a base its own head (this copy) takes the partner's\n[[add.embed]]\ntype = "VRFW.Character.MiximaxPalette"\nif_mod = "VictoryRoadDeluxe"\n\n[[add.embed.add]]\ncharacter = "${row}"\nid = "${hex32(HEAD.crc32(row))}"\nhead = "_face/${FACE_DIR}/${row}/${row}.g4tx"\n`
+          + ['hair', 'face', 'iris', 'skin'].map(k => `${k} = "${mx[k]}"\n`).join('') + `zones = { face = "Miximax/${row}_face.png"${mx.hair ? `, hair = "Miximax/${row}_hair.png"` : ''} }\n`; } }
       const pr = await portraitOf(c.face);
       if (!c.look2 && pr) { looks += `\n[[VRFW.LookSprite]]\nface = "${row}"\nfrom = "${pr.code}"\n`; nLooks++; }
       if (c.height !== 1) { const h = c.height.toFixed(2); scale += `\n[[add]]\nid = ${hex32(HEAD.crc32(row))}  # ${row}\nfrom = ${bodyCrc(c.body)}\ncells = { ${['field', 'soccer', 'menu', 'menuLooksFirst', 'follower', 'addchara', 'rpgBattle', 'menuLooksVS'].map(k => `${k} = ${h}`).join(', ')} }\n`; nScale++; }
@@ -392,8 +411,10 @@ async function generate(auto) {
       if (!md || !mg || !tx) throw new Error(T('the head files of {code} are not complete in the folder of the heads', { code: c.face }));
       const t = HEAD.copyG4tx(tx, c.face, row), pal = await headPalette(c.face), to = targetsOf(c.look2, pal || []);
       if (!pal) throw new Error(T('the head files of {code} are not complete in the folder of the heads', { code: c.face }));
-      for (const e of G4TX.parse(t.bytes).ents) for (const k of ['10', '20', '30']) if (e.name.endsWith('_' + k)) { const img = G4TX.decodeEntry(t.bytes, e); if (img) G4TX.replaceEntry(t.bytes, e, HEAD.recolorTexture(img.data, pal.filter(g => g.tex === k), to)); }
+      const zones = {};
+      for (const e of G4TX.parse(t.bytes).ents) for (const k of ['10', '20', '30']) if (e.name.endsWith('_' + k)) { const img = G4TX.decodeEntry(t.bytes, e); if (img && k !== '30' && !zones[k]) zones[k] = await zonePng(HEAD.labelTexture(img.data, pal, k, img.w), img.w, img.h, pal, k); if (img) G4TX.replaceEntry(t.bytes, e, HEAD.recolorTexture(img.data, pal.filter(g => g.tex === k), to)); }
       const dir = `Characters/Faces/${row}`;
+      if (zones['10']) bins[`Characters/Miximax/${row}_face.png`] = zones['10']; if (zones['20'] && mainHair(pal)) bins[`Characters/Miximax/${row}_hair.png`] = zones['20'];
       bins[`${dir}/${row}.g4md`] = HEAD.copyG4md(md, c.face, row, t.names); bins[`${dir}/${row}.g4mg`] = mg; bins[`${dir}/${row}.g4tx`] = t.bytes;
       files[`${dir}/game_file.toml`] = gameFileToml(`chr/_face/${FACE_DIR}/${row}`);
       if (pr && pr.bytes) { const p = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes; for (const e of G4TX.parse(p).ents) { const img = G4TX.decodeEntry(p, e); if (img) G4TX.replaceEntry(p, e, HEAD.recolorPortrait(img.data, img.w, img.h, pal, to, c.look2 && c.look2.fix || [], await portraitLab(c.face, img))); } bins[`Characters/Faces/face/${row}_l.g4tx`] = p; }
@@ -402,6 +423,7 @@ async function generate(auto) {
     const bad = tomlError(files); if (bad) { status(T('Nothing was written: {file} is not valid ({err}).', bad), 'err'); return false; }
     await tell('Writing the files…');
     for (const [p, text] of Object.entries(files)) { if (text) await writeAt(`${MOD}/${p}`, text); else await rmEntry([MOD, ...p.split('/')]); }
+    await rmEntry([MOD, 'Characters', 'Miximax']);   // zones of characters deleted
     for (const [p, b] of Object.entries(bins)) await writeAt(`${MOD}/${p}`, b);
     // heads and portraits of characters deleted (or no longer recoloured)
     try { const d = await dirAt([MOD, 'Characters', 'Faces']), keep = new Set(own.map(rowOf)), old = []; for await (const [n, h] of d.entries()) if (h.kind === 'directory' && /^c97\d{6}$/.test(n) && !keep.has(n)) old.push(n); for (const n of old) await d.removeEntry(n, { recursive: true });
