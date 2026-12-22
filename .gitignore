@@ -3,8 +3,19 @@
 Thumbs.db
 desktop.ini
 .DS_Store
-# release zips, the mods made while testing and the game's files (face): never in the repository
-*.zip
-app/mods/
-app/face/
 __pycache__/
+# the game's files the app reads: they stay on this PC, never in the repository
+reference/
+face/
+pack/
+# the mods made while testing the app, and the release zips
+mods/
+*.zip
+# Avatar Converter: what the build and the converter make (its README.txt stays)
+app/Avatar Converter/*
+!app/Avatar Converter/README.txt
+*.exe
+_internal/
+cache/
+folder.txt
+game.txt

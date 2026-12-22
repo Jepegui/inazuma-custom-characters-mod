@@ -15,7 +15,7 @@ const STN = s => T({ kick: 'Kick', control: 'Control', technique: 'Technique', p
 
 // ---------- the mods folder and the mods made with the app
 const FIRST_MOD = 'CustomCharacters', TAG = '# CUSTOMCHARS ';
-const FILES_REV = 5;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
+const FILES_REV = 9;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
 let root = null, MOD = FIRST_MOD, allMods = [], state = null, cur = null;   // cur = { face (a CHARS entry), edit (a char of state) or null }
 const modName = (m = { folder: MOD, state }) => m.state.name || (m.folder === FIRST_MOD ? 'Custom Characters' : m.folder);
 const newUid = () => 'abcdefghijkmnpqrstuvwxyz'[Math.floor(Math.random() * 24)] + Math.random().toString(36).slice(2, 5).padEnd(3, '0');
@@ -73,26 +73,32 @@ $('#modren').addEventListener('click', () => {
   if (!name || name === modName()) return;
   state.name = name; renderModPick(); status(T('Renamed (the folder stays mods\\{folder}). Click «Generate the mod» for the game to show it.', { folder: MOD }), 'ok');
 });
-// the two folders are kept (IndexedDB) between sessions: the browser only asks again for the permission, one click («Reconnect»)
-const kept = {};   // key -> a kept handle not yet allowed again
-const idb = (mode, f) => new Promise((ok, no) => { const r = indexedDB.open('customchars', 1); r.onupgradeneeded = () => r.result.createObjectStore('dirs'); r.onerror = () => no(r.error);
-  r.onsuccess = () => { const q = f(r.result.transaction('dirs', mode).objectStore('dirs')); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }; });
-const keep = (k, h) => idb('readwrite', st => st.put(h, k)).catch(() => { /* not kept: chosen again next time */ });
-async function pickDir(k, mode) {   // the kept folder if allowed again, else the picker
-  if (kept[k]) { const h = kept[k]; kept[k] = null; try { if (await h.requestPermission({ mode }) === 'granted') return h; } catch (e) { /* gone: choose it */ } applyLang(); }
-  try { return await window.showDirectoryPicker({ id: 'customchars-' + k, mode }); } catch (e) { return null; }
+const folders = folderMemory('customchars', 'dirs', { mods: { id: 'customchars-mods', mode: 'readwrite' }, faces: { id: 'customchars-faces', mode: 'read' } });
+function folderButtons() {
+  for (const [key, b, other, choose] of [['mods', '#pick', '#pickother', T('Choose the app\'s mods folder…')], ['faces', '#facepick', '#faceother', T('Choose the folder of the heads…')]]) {
+    const w = folders.waiting[key];
+    $(b).textContent = w ? T('Reconnect «{name}»', { name: w.name }) : choose;
+    $(other).hidden = !w; $(other).textContent = T('Another folder…');
+  }
 }
-$('#pick').onclick = async () => useMods(await pickDir('mods', 'readwrite'));
+async function connectFolders(mods, heads) {   // the heads first: connecting the mods may write them again
+  if (!faces) heads = heads || await folders.back('faces');   // one permission may cover both
+  if (!root) mods = mods || await folders.back('mods');
+  await useFaces(heads); await useMods(mods); folderButtons();
+}
+for (const [id, how] of [['#pick', 'open'], ['#pickother', 'choose']]) $(id).onclick = async () => { const h = await folders[how]('mods'); if (h) await connectFolders(h, null); else folderButtons(); };
+for (const [id, how] of [['#facepick', 'open'], ['#faceother', 'choose']]) $(id).onclick = async () => { const h = await folders[how]('faces'); if (h) await connectFolders(null, h); else folderButtons(); };
 async function useMods(h) {
   if (!h) return;
   for (const n of ['VRFW.vrmod', 'VRFW']) { try { await h.getFileHandle(n); status(T('That is the game’s «mods» folder. Choose the «mods» folder next to custom-characters.html: the app links its mods into the game.'), 'err'); return; } catch (e) { try { await h.getDirectoryHandle(n); status(T('That is the game’s «mods» folder. Choose the «mods» folder next to custom-characters.html: the app links its mods into the game.'), 'err'); return; } catch (e2) { /* not this one */ } } }
-  root = h; keep('mods', h); $('#where').textContent = T('Folder: {name}', { name: root.name }); $('#pfwarn').hidden = true;
+  root = h; folders.keep('mods', h); $('#where').textContent = T('Folder: {name}', { name: root.name }); $('#pfwarn').hidden = true;
   await loadMods(); $('#write').disabled = false; $('#linkbar').hidden = false;
   try { $('#gamepathin').value = (await (await (await root.getFileHandle('game-path.txt')).getFile()).text()).trim(); } catch (e) { /* not given yet */ }
   $('#gamepathsave').onclick = async () => { await writeAt('game-path.txt', $('#gamepathin').value.trim().replace(/^"|"$/g, '')); status(T('Saved. The mods are linked in a few seconds.'), 'ok'); };
   watchLink(); if (!linkTimer) linkTimer = setInterval(watchLink, 5000);
   status(T('Mods folder connected.'), 'ok');
   for (const m of allMods.filter(x => x.state.filesRev !== FILES_REV && x.state.chars.length)) { useMod(m); await generate(true); }
+  addPacks();
 };
 // tells link-mods.ps1 the app is open, and shows what it last wrote (mods\game-link.txt, every 3 s while it runs)
 let linkTimer = null;
@@ -125,14 +131,20 @@ async function faceFile(code, kind) {   // bytes of one of a head's files, or nu
   };
   return walk(top, FACE_FILES(code)[kind]);
 }
-$('#facepick').onclick = async () => useFaces(await pickDir('faces', 'read'));
 async function useFaces(h) {
   if (!h) return;
   const m = new Map(); for await (const [n, d] of h.entries()) { const c = /^(c\d{8})(?:_|$)/.exec(n); if (c && d.kind === 'directory') m.set(c[1], d); }
   if (!m.size) { status(T('No head folders there: choose the «face» folder that holds one folder per character (c01001900_Byron_Love …).'), 'err'); return; }
-  faces = m; keep('faces', h); icons.clear(); $('#facewhere').textContent = T('Heads: {n} character(s) in «{name}».', { n: m.size, name: h.name });
+  // avatar packs: a head folder with an avatar.json (an editor avatar turned into a head, hair and glasses of its own, made
+  // outside the app) is listed as a head like the game's; its files are copied into the mod as they are
+  for (const [code, d] of m) { if (BY.has(code)) continue; try {
+    const pack = JSON.parse(await (await (await d.getFileHandle('avatar.json')).getFile()).text());
+    if (!/^0x[0-9A-F]{8}$/i.test(pack.from || '') || typeof pack.cells !== 'object') throw new Error('bad avatar.json');
+    const c = { code, name: d.name.slice(10).replace(/_/g, ' '), body: pack.body || 'body_male', sk: pack.sk || 'c000101', ex: [], card: 0, pack }; CHARS.push(c); BY.set(code, c);
+  } catch (e) { /* not a pack */ } }
+  faces = m; folders.keep('faces', h); icons.clear(); $('#facewhere').textContent = T('Heads: {n} character(s) in «{name}».', { n: m.size, name: h.name });
   for (const [code, d] of m) { const c = BY.get(code), nm = d.name.slice(10).replace(/_/g, ' '); if (c && !c.name && nm) c.name = nm; }
-  applyLang();
+  applyLang(); addPacks();
 };
 // icons: the head-only picture of each portrait (<code>_2_l00), decoded when its row is on screen
 // a head without a portrait of its own (variants like c01000101, c11010221: the game has none) shows its base version's
@@ -158,7 +170,7 @@ function renderList() {
   const q = $('#search').value.trim().toLowerCase(), list = $('#list'); list.textContent = '';
   // the heads folder is required: it is the selection of characters the app offers (their pictures and head files)
   if (!faces) { list.innerHTML = `<div class="empty">${T('Choose the folder of the heads first (the button above).')}</div>`; return; }
-  const hit = CHARS.filter(c => faces.has(c.code) && c.card && (   // variants without a card of their own (c01000101) look and colour wrong: left out
+  const hit = CHARS.filter(c => faces.has(c.code) && (c.card || c.pack) && (   // variants without a card of their own (c01000101) look and colour wrong: left out
     !q || c.code.includes(q) || (c.name || '').toLowerCase().includes(q))).sort((a, b) => (!a.name - !b.name) || a.code.localeCompare(b.code)).slice(0, 200);
   for (const c of hit) {
     const r = document.createElement('div'); r.className = 'row' + (cur && cur.face === c && !cur.edit ? ' on' : '');
@@ -173,19 +185,42 @@ $('#search').addEventListener('input', renderList);
 
 // ---------- the editor of one character
 // a variant without a card of its own (c01000101 …) can lend its head, not its card: VRFW refuses the character («has no card»)
-const defaults = face => ({ name: '', short: '', desc: '', face: face.code, body: face.body, height: 1, skin: '', acc: '', voice: face.card ? face.code : '', el: '', pos: '', stats: null, moves: [], look2: null });
+const defaults = face => ({ name: face.pack ? face.name : '', short: '', desc: '', face: face.code, body: face.body, height: face.pack && face.pack.height || 1, skin: '', acc: '', voice: face.card ? face.code : face.pack && face.pack.voice || '', el: '', pos: '', stats: null, moves: [], look2: null, ...(face.pack ? { el: face.pack.el || '', pos: face.pack.pos || '', passive: face.pack.passive || '' } : {}) });
 let previewToken = 0;
+// the one suggestion list of the passive and the moves: under the field, only while typing in it or after a click on its ▾; a pick,
+// Escape, a scroll or leaving the field closes it (a list always open pushed the form about)
+function suggest(inp, fill, pick) {
+  let box = document.getElementById('picklist');
+  if (!box) {
+    box = document.createElement('select'); box.id = 'picklist'; box.className = 'picklist'; box.size = 8; box.hidden = true; document.body.append(box);
+    const take = () => { const o = box.owner; if (!box.value || !o) return; box.hidden = true; o.pick(box.value); o.inp.focus(); };
+    box.addEventListener('click', take);
+    box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); take(); } else if (e.key === 'Escape') { box.hidden = true; box.owner.inp.focus(); } });
+    box.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== box.owner.inp) box.hidden = true; }, 150));
+    document.addEventListener('scroll', e => { if (e.target !== box) box.hidden = true; }, true);
+  }
+  box.hidden = true;   // the editor drawn again
+  const mine = () => !box.hidden && box.owner && box.owner.inp === inp;
+  const show = () => { box.owner = { inp, pick }; box.innerHTML = fill(); const r = inp.getBoundingClientRect();
+    Object.assign(box.style, { left: r.left + scrollX + 'px', top: r.bottom + scrollY + 2 + 'px', width: Math.max(r.width, 320) + 'px' }); box.hidden = false; };
+  inp.addEventListener('input', show);
+  inp.addEventListener('keydown', e => { if (e.key === 'Escape') box.hidden = true; else if (e.key === 'ArrowDown' && mine()) { e.preventDefault(); box.focus(); if (box.selectedIndex < 0) box.selectedIndex = 0; } });
+  inp.addEventListener('blur', () => setTimeout(() => { if (mine() && document.activeElement !== box) box.hidden = true; }, 150));
+  const arrow = inp.nextElementSibling;
+  arrow.onmousedown = e => e.preventDefault();   // the field keeps the focus
+  arrow.onclick = () => { if (mine()) box.hidden = true; else { inp.focus(); show(); } };
+}
 function open(face, edit) {
   if (!state) { status(T('Choose the app\'s mods folder first (on the left).'), 'err'); return; }
-  cur = { face, edit, fixes: [...(edit && edit.look2 && edit.look2.fix || [])] }; const p = edit || defaults(face), files = faces && faces.has(face.code), ed = $('#editor');
+  cur = { face, edit, fixes: [...(edit && edit.look2 && edit.look2.fix || [])] }; const p = edit || defaults(face), files = faces && faces.has(face.code) && !face.pack, ed = $('#editor');
   const bodies = [...new Set([...(BODIES[face.sk] || []), face.body])];
-  const movesOpt = MOVES.map(m => `<option value="${esc(moveName(m))} · ${m.k}"></option>`).join('');
   ed.innerHTML = `<h3></h3><p class="hint">${T('Head of {name} ({code}); the body is one of the same size, because a head only fits the rig it was made for.', { name: esc(charLabel(face)), code: face.code })}</p>
     <div class="flex" style="align-items:flex-start"><canvas id="portrait" width="192" height="192"></canvas><canvas id="portrait2" width="192" height="192" style="cursor:crosshair" ${files ? '' : 'hidden'}></canvas><canvas id="view3d" style="width:192px;height:192px" title="${esc(T('Drag to turn, wheel to zoom'))}"></canvas>
     <fieldset style="flex:1"><legend>${T('Look')}</legend><div class="grid">
       <label>${T('Body')}</label><select id="body">${bodies.map(b => `<option value="${b}" ${b === p.body ? 'selected' : ''}>${esc(BODY_N(b))}${b === face.body ? ' ' + esc(T('(its own)')) : ''}</option>`).join('')}</select>
       <label>${T('Height')}</label><span class="flex"><input type="range" id="height" min="0.9" max="1.1" step="0.01" value="${p.height}"><span id="heightv"></span></span>
       <label>${T('Body skin')}</label><span class="flex"><label class="flex"><input type="checkbox" id="skinon" ${p.skin ? 'checked' : ''}>${T('own colour')}</label><input type="color" id="skin" value="${p.skin || '#e8b98f'}"><span class="hint">${T('The face keeps its own skin unless you recolour the head below.')}</span></span>
+      ${face.pack && face.pack.hair ? `<label>${T('Hair colour')}</label><input type="color" id="packhair" value="${p.packHair || face.pack.hair}">` : ''}
       <label>${T('Accessory')}</label><select id="acc"><option value="">${T('None (its own, if any)')}</option>${p.acc && !ACCNAME[p.acc] ? `<option value="${p.acc}" selected>${p.acc}</option>` : ''}${ACCS.map(a => `<option value="${a.id}" ${a.id === p.acc ? 'selected' : ''}>${esc(accName(a))} · ${esc(a.file)}${ACCNAME[a.id][3] === face.sk ? '' : ' · ' + esc(T('untested'))}</option>`).join('')}</select>
     </div></fieldset></div>
     <fieldset ${files ? '' : 'hidden'}><legend>${T('Head colours')}</legend><div class="grid">
@@ -194,15 +229,14 @@ function open(face, edit) {
     ${files ? '' : `<p class="hint">${T('To recolour this head, connect the folder of the heads with its files (on the left).')}</p>`}
     <fieldset><legend>${T('Card')}</legend><div class="grid">
       <label>${T('Voice and card of')}</label><span class="flex"><input id="voice" list="charsdl" style="flex:1" value="${p.voice ? esc(charLabel(BY.get(p.voice))) + ' · ' + p.voice : ''}" placeholder="${esc(T('Choose a character with a card…'))}"><span class="hint">${T('rank, growth and moves come from this card')}</span></span>
-      <label>${T('Own passive')}</label><span><input id="passive" type="search" autocomplete="off" style="width:100%" value="${p.passive ? esc(passText(p.passive).split('\n')[0]) + ' · ' + p.passive : ''}" placeholder="${esc(T('The card\'s character\'s (VictoryRoadDeluxe, «Own passives» on)'))}"><select id="passlist" size="6" style="width:100%" aria-label="${esc(T('Own passive'))}"></select><span class="hint" id="passtxt" style="white-space:pre-line"></span></span>
+      <label>${T('Own passive')}</label><span><span class="flex pick"><input id="passive" type="search" autocomplete="off" value="${p.passive ? esc(passText(p.passive).split('\n')[0]) + ' · ' + p.passive : ''}" placeholder="${esc(T('The card\'s character\'s (VictoryRoadDeluxe, «Own passives» on)'))}"><button type="button" class="drop" tabindex="-1" aria-label="${esc(T('Show the list'))}">▾</button></span><span class="hint" id="passtxt" style="white-space:pre-line"></span></span>
       <label>${T('Element')}</label><select id="el"><option value="">${T('The card\'s')}</option>${ELS.map(e => `<option value="${e}" ${p.el === e ? 'selected' : ''}>${ELN(e)}</option>`).join('')}</select>
       <label>${T('Position')}</label><select id="pos"><option value="">${T('The card\'s')}</option>${POS.map(e => `<option value="${e}" ${p.pos === e ? 'selected' : ''}>${e.toUpperCase()}</option>`).join('')}</select>
       <label>${T('Stats (level 200)')}</label><span></span>
     </div>
     <div class="stats" id="stats">${STATS.map(s => `<label class="hint">${STN(s)}</label><input type="number" id="st_${s}" min="1" max="999" value="${statsOf(p)[s]}">`).join('')}</div>
     <p class="hint">${T('Moves: leave them all empty to keep the card\'s. The 9th is the keshin / totem slot.')}</p>
-    <div class="moves">${[...Array(9).keys()].map(i => { const m = p.moves[i], mv = m && MOVE.get(m[0]); return `<span class="hint">${i + 1}</span><input id="mv${i}" list="movesdl" value="${mv ? esc(moveName(mv)) + ' · ' + mv.k : m ? m[0] : ''}"><input type="number" id="lv${i}" min="1" max="200" value="${m ? m[1] : i ? 10 * i : 1}">`; }).join('')}</div>
-    <datalist id="movesdl">${movesOpt}</datalist></fieldset>
+    <div class="moves">${[...Array(9).keys()].map(i => { const m = p.moves[i], mv = m && MOVE.get(m[0]); return `<span class="hint">${i + 1}</span><span class="flex pick"><input id="mv${i}" type="search" autocomplete="off" value="${mv ? esc(moveName(mv)) + ' · ' + mv.k : m ? m[0] : ''}"><button type="button" class="drop" tabindex="-1" aria-label="${esc(T('Show the list'))}">▾</button></span>`; }).join('')}</div></fieldset>
     <fieldset><legend>${T('Texts')}</legend><div class="grid">
       <label>${T('Name')}</label><input id="cname" maxlength="30" value="${esc(p.name)}">
       <label>${T('Short name (matches)')}</label><input id="cshort" maxlength="16" value="${esc(p.short)}">
@@ -216,10 +250,16 @@ function open(face, edit) {
   // a list of its own: a browser's datalist does not open with thousands of entries
   const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), passives = [...new Map(Object.keys(PASS.passives).map(k => [passText(k), k]))].map(([t, k]) => [k, t.replace(/\n/g, ' · '), plain(t + ' ' + k)]).sort((a, b) => a[1].localeCompare(b[1]));
   const passList = () => { const q = plain($('#passive').value).split(/[\s·]+/).filter(Boolean), hit = passives.filter(x => q.every(w => x[2].includes(w)));
-    $('#passlist').innerHTML = hit.slice(0, 300).map(x => `<option value="${x[0]}" title="${esc(x[1])}">${esc(x[1])}</option>`).join('') + (hit.length > 300 ? `<option disabled>${T('… and {n} more: type part of the name or of the effect', { n: hit.length - 300 })}</option>` : hit.length ? '' : `<option disabled>${T('No passive found')}</option>`); };
-  $('#passlist').onchange = () => { const k = $('#passlist').value; $('#passive').value = passText(k).split('\n')[0] + ' · ' + k; pt(); };
-  passList(); pt(); $('#passive').oninput = () => { passList(); pt(); }; $('#voice').addEventListener('input', pt);
-  $('#l2on').onchange = () => preview(face); paletteRows(face, p.look2);
+    return hit.slice(0, 300).map(x => `<option value="${x[0]}" title="${esc(x[1])}">${esc(x[1])}</option>`).join('') + (hit.length > 300 ? `<option disabled>${T('… and {n} more: type part of the name or of the effect', { n: hit.length - 300 })}</option>` : hit.length ? '' : `<option disabled>${T('No passive found')}</option>`); };
+  suggest($('#passive'), passList, k => { $('#passive').value = passText(k).split('\n')[0] + ' · ' + k; pt(); });
+  // moves: typing in a slot lists the moves holding every word typed (name or code); a click puts it in that slot
+  const moves = MOVES.map(m => [m.k, `${moveName(m)} · ${m.k}`, plain(`${moveName(m)} ${m.k}`)]).sort((a, b) => a[1].localeCompare(b[1]));
+  const moveList = i => { const q = plain($('#mv' + i).value).split(/[\s·]+/).filter(Boolean), hit = moves.filter(x => q.every(w => x[2].includes(w)));
+    return hit.slice(0, 300).map(x => `<option value="${x[0]}">${esc(x[1])}</option>`).join('') + (hit.length > 300 ? `<option disabled>${T('… and {n} more: type part of the name', { n: hit.length - 300 })}</option>` : hit.length ? '' : `<option disabled>${T('No move found')}</option>`);
+  };
+  for (let i = 0; i < 9; i++) suggest($('#mv' + i), () => moveList(i), k => { const m = MOVE.get(k); if (m) $('#mv' + i).value = `${moveName(m)} · ${m.k}`; });
+  pt(); $('#passive').addEventListener('input', pt); $('#voice').addEventListener('input', pt);
+  $('#l2on').onchange = () => preview(face); if (!face.pack) paletteRows(face, p.look2);   // a pack has no palette: its colours are its cells
   $('#apply').onclick = () => save(face, edit); if (edit) $('#drop').onclick = () => drop(edit);
   preview(face); renderList(); renderChanges();
 }
@@ -264,7 +304,7 @@ async function paletteRows(face, look2) {
 }
 // the colours chosen: { to: { group id: #rrggbb }, skin: the face's new skin (the body takes it) }
 function look2Of() {
-  if (!$('#l2on') || !$('#l2on').checked || !faces || !faces.has(cur.face.code)) return null;
+  if (!$('#l2on') || !$('#l2on').checked || !faces || !faces.has(cur.face.code) || cur.face.pack) return null;
   const pal = palCache.get(cur.face.code), box = $('#palrows'); if (!box || box.dataset.code !== cur.face.code) return cur.edit && cur.edit.look2 || { to: {} };
   const to = {}; let skin = ''; const rows = palRows((pal && pal.__v || []).filter(g => g.shown));
   box.querySelectorAll('input[type=color]').forEach((el, i) => { if (rows[i] && $('#pon' + i).checked) for (const g of rows[i]) { to[g.id] = el.value; if (g.kind === 'skin') skin = el.value; } });
@@ -308,24 +348,41 @@ async function preview(face) {
 }
 const codeIn = v => { const m = /(c\d{8})\s*$/.exec(v || ''); return m && BY.has(m[1]) ? m[1] : null; };
 const moveIn = v => { const m = /(w[a-z]{2}\d{5})\s*$/.exec(v || ''); return m ? m[1] : null; };
+// a new character takes the lowest number no character has: a deleted one's (same key and row), so the team slot it left in a
+// save is filled again instead of staying an empty slot that cannot be moved
+function newChar() {
+  let free = 1; while (state.chars.some(x => x.n === free)) free++;
+  if (free > 999) return null;
+  state.next = Math.max(state.next, free); return { n: free, id: `cc_${state.uid}_${String(free).padStart(3, '0')}` };
+}
+// once both folders are connected, the avatar packs no mod has yet join the current one; those deleted from a list (noAdd: their
+// folders' names) stay out while their folder is there
+function addPacks() {
+  if (!root || !state || !faces) return;
+  const names = new Set([...faces.values()].map(d => d.name)), added = [];
+  for (const { state: s } of allMods) if (s.noAdd) s.noAdd = s.noAdd.filter(n => names.has(n));
+  for (const [code, d] of faces) {
+    const f = BY.get(code); if (!f || !f.pack || !(BY.get(f.pack.voice) || {}).card || allMods.some(m => m.state.chars.some(c => c.face === code) || (m.state.noAdd || []).includes(d.name))) continue;
+    const c = newChar(); if (!c) break;
+    state.chars.push({ ...defaults(f), ...c, short: f.name.split(' ')[0] }); added.push(f.name);
+  }
+  if (added.length) { applyLang(); status(T('Avatars added to the list: {names}. Click «Generate the mod» to write them for the game.', { names: added.join(', ') }), 'ok'); }
+}
 function save(face, edit) {
   const name = $('#cname').value.trim(); if (!name) { status(T('Give the character a name.'), 'err'); $('#cname').focus(); return; }
   const pv = $('#passive').value.trim(), passive = pv ? (/ · (\S+)$/.exec(pv) || [])[1] : ''; if (pv && !PASS.passives[passive]) { status(T('Own passive: choose it from the list, or leave it empty for the card\'s.'), 'err'); $('#passive').focus(); return; }
   const voice = codeIn($('#voice').value); if (!voice || !BY.get(voice).card) { status(T('Choose the voice and card from the list (a name · code): only characters with a card of their own.'), 'err'); $('#voice').focus(); return; }
-  const moves = []; for (let i = 0; i < 9; i++) { const v = $('#mv' + i).value.trim(); if (!v) continue; const k = moveIn(v); if (!k) { status(T('Move {n}: choose it from the list.', { n: i + 1 }), 'err'); $('#mv' + i).focus(); return; } moves.push([k, Math.max(1, Math.min(200, +$('#lv' + i).value || 1))]); }
+  const moves = []; for (let i = 0; i < 9; i++) { const v = $('#mv' + i).value.trim(); if (!v) continue; const k = moveIn(v); if (!k) { status(T('Move {n}: choose it from the list.', { n: i + 1 }), 'err'); $('#mv' + i).focus(); return; } moves.push([k, 1]); }
   const stats = Object.fromEntries(STATS.map(s => [s, Math.max(1, Math.min(999, Math.round(+$('#st_' + s).value) || 1))]));
-  // a new character takes the lowest number no character has: a deleted one's (same key and row), so the team slot it left in a
-  // save is filled again instead of staying an empty slot that cannot be moved
-  let free = 1; while (state.chars.some(x => x.n === free)) free++;
-  const c = edit || { n: free }; if (!edit) { state.next = Math.max(state.next, free); c.id = `cc_${state.uid}_${String(c.n).padStart(3, '0')}`; }
-  if (c.n > 999) { state.next--; status(T('A mod holds at most 999 characters: make another with «+ New».'), 'err'); return; }
+  const c = edit || newChar(); if (!c) { status(T('A mod holds at most 999 characters: make another with «+ New».'), 'err'); return; }
   Object.assign(c, { name, short: $('#cshort').value.trim() || name.split(' ')[0], desc: $('#cdesc').value.trim(), face: face.code, body: $('#body').value, height: +(+$('#height').value).toFixed(2),
-    skin: $('#skinon').checked ? $('#skin').value : '', acc: $('#acc').value, voice, passive, el: $('#el').value, pos: $('#pos').value, stats, moves, look2: look2Of() });
+    skin: $('#skinon').checked ? $('#skin').value : '', acc: $('#acc').value, voice, passive, el: $('#el').value, pos: $('#pos').value, stats, moves, look2: look2Of(), ...(face.pack && $('#packhair') ? { packHair: $('#packhair').value } : {}) });
   if (!edit) state.chars.push(c);
   open(face, c); status(T('Saved in the app. Click «Generate the mod» to write it for the game.'), 'ok');
 }
 function drop(c) {
   if (!confirm(T('Delete «{name}»? If it is in a team, take it out first. If you forget, its place stays empty: the next character you create in this mod takes its number and fills it.', { name: c.name }))) return;
+  const d = faces && faces.get(c.face); if (d && BY.get(c.face)?.pack) state.noAdd = [...new Set([...(state.noAdd || []), d.name])];
   state.chars = state.chars.filter(x => x !== c); cur = null; applyLang(); status(T('Deleted in the app. Click «Generate the mod» to remove it from the game.'), 'ok');
 }
 function renderChanges() {
@@ -336,7 +393,9 @@ function renderChanges() {
     const cv = document.createElement('canvas'); cv.className = 'ico'; cv.width = cv.height = 40; iconOf(c.face).then(img => drawInto(cv, img));
     const nm = document.createElement('span'); nm.textContent = c.name;
     const sm = document.createElement('small'); sm.textContent = T('head of {face} · card of {voice}{l2}', { face: charLabel(f), voice: charLabel(BY.get(c.voice)), l2: c.look2 ? ' · ' + T('recoloured') : '' });
-    r.append(cv, nm, sm); r.onclick = () => open(f, c); box.append(r);
+    r.append(cv, nm, sm); box.append(r);
+    // its head's folder was deleted: there is nothing to edit, it can only be deleted
+    r.onclick = () => f ? open(f, c) : faces ? drop(c) : status(T('Choose the folder of the heads first (the button above).'), 'err');
   }
 }
 
@@ -373,7 +432,8 @@ async function generate(auto) {
     // characters saved before the voice had to have a card (VRFW would refuse them: «has no card»)
     const nocard = state.chars.filter(c => !(BY.get(c.voice) || {}).card);
     if (nocard.length) { status(T('Nothing was written: {names} take the voice and card of a character without a card. Open them and choose another one.', { names: nocard.map(c => '«' + c.name + '»').join(', ') }), 'err'); return false; }
-    const missing = own.filter(c => !faces || !faces.has(c.face));
+    const packs = state.chars.filter(c => !BY.has(c.face) || BY.get(c.face).pack);   // a pack is only known once the heads folder is read
+    const missing = [...own, ...packs].filter(c => !faces || !faces.has(c.face));
     if (missing.length) { status(T('Connect the folder of the heads first: {names} have recoloured heads.', { names: missing.map(c => '«' + c.name + '»').join(', ') }), 'err'); return false; }
     const date = new Date().toISOString().slice(0, 10);
     state.filesRev = FILES_REV;
@@ -386,23 +446,40 @@ async function generate(auto) {
       const skin = (c.look2 && c.look2.skin) || c.skin;
       chars += `\n# ${c.name}: head of ${charLabel(face)} (${c.face}), card of ${charLabel(BY.get(c.voice))} (${c.voice})\n[[add]]\nid = "${idOf(c)}"\nrow = "${row}"\ntemplate = "${c.voice}"\norder = ${5000 + c.n}\n`
         + `name = { all = ${tstr(c.name)} }\nshort = { all = ${tstr(c.short)} }\nupper = { all = ${tstr(c.name.toUpperCase())} }\n` + (c.desc ? `description = { all = ${tstr(c.desc)} }\n` : '')
-        + `team = 0\n\n[add.base_row]\nteam_2 = 0\nteam_3 = "evt_belong_team_fantasy"  # the bank's «Fantasy» tab\n\n[add.new_model]\nfrom = "${c.face}"  # the head's own model row: its rig and face motion\n[add.new_model.cells]\nbody = ${bodyValue(c.body)}\n`
-        + (skin ? `skin_color = "${skin.toUpperCase()}"\n` : '') + (c.acc ? `exmesh_1 = ${c.acc}\n` : '')
+        + `team = 0\n\n[add.base_row]\nteam_2 = 0\nteam_3 = "evt_belong_team_fantasy"  # the bank's «Fantasy» tab\n\n[add.new_model]\n`
+        + (face.pack ? `from = ${face.pack.from}  # avatar pack ${c.face}: the editor model it is built on\n` : `from = "${c.face}"  # the head's own model row: its rig and face motion\n`)
+        // as the Fantasy's editor-made players: with its code VRFW knows the hair pieces and eyes the miximax recolours
+        + (face.pack && face.pack.code ? `avatar_code = ${tstr(face.pack.code.replace(/\s+/g, '').match(/.{1,4}/g).join(' '))}\n` : '') + `[add.new_model.cells]\nbody = ${bodyValue(c.body)}\n`
+        + (face.pack ? Object.entries({ ...face.pack.cells, ...Object.fromEntries([...(face.pack.hairCells || []), 'col_17'].map(k => [k, 0])) }).filter(([k]) => !(skin && k === 'skin_color')).map(([k, v]) => `${k} = ${typeof v === 'string' && !/^0x[0-9A-F]+$/i.test(v) ? tstr(v) : v}\n`).join('') : '')
+        // hair and eye colour cells 0, as the Fantasy's editor-made players: a set colour cell kept the fringe (and the eyes) out of the
+        // miximax recolour; the colours stay in the hair materials (packHair writes them there) and the face texture
+        // shortcut: a pack's head, hair and glasses take the exmesh cells, so its accessory is not written; give packs a free slot if one is wanted
+        + (skin ? `skin_color = "${skin.toUpperCase()}"\n` : '') + (c.acc && !face.pack ? `exmesh_1 = ${c.acc}\n` : '')
         + (c.look2 ? `head_mesh_path = "_face/${FACE_DIR}/${row}/${row}.g4md"  # Characters/Faces/${row}: a recoloured copy of ${c.face}\n` : '')
         + `\n[[add.cards]]\nid = "${idOf(c)}_card"\nfrom = "${c.voice}"\norder = ${5000 + c.n}\n` + (c.el ? `element = "${c.el}"\n` : '') + (c.pos ? `position = "${c.pos}"\n` : '')
         + `stats = { ${Object.entries(statsOf(c)).map(([s, v]) => `${s} = ${v}`).join(', ')} }\n`
-        + (c.moves.length ? `moves = [\n${c.moves.map(([k, l]) => `    { move = "${k}", level = ${l} },  # ${(MOVE.get(k) || { en: '' }).en}`).join('\n')}\n  ]\n` : '')
+        // every chosen move from level 1 (owner, 21/12): a later level showed the card's own move in that slot until then
+        + (c.moves.length ? `moves = [\n${c.moves.map(([k]) => `    { move = "${k}", level = 1 },  # ${(MOVE.get(k) || { en: '' }).en}`).join('\n')}\n  ]\n` : '')
         // its own passive, as Inazuma Fantasy gives one to its characters: read only with VictoryRoadDeluxe and its «Own passives» on
         + (passOf(c) ? `\n[[add.embed]]\ntype = "VRFW.Passive"\nschema = 1\nif_mod = "VictoryRoadDeluxe"\nif_option = "VictoryRoadDeluxe.own_passives"\n\n[[add.embed.VRFW.Character]]\ncharacter = "${MOD}.${idOf(c)}"\npassive_of = "${/^c\d{8}(_\d{4})?/.exec(passOf(c))[0]}"  # ${passText(passOf(c)).split('\n')[0]}\n` : '');
       if (c.look2) { const pal = await headPalette(c.face); if (pal) { const mx = mxColours(pal, targetsOf(c.look2, pal), skin);
         chars += `\n# its miximax colours: as a partner it gives them, as a base its own head (this copy) takes the partner's\n[[add.embed]]\ntype = "VRFW.Character.MiximaxPalette"\nif_mod = "VictoryRoadDeluxe"\n\n[[add.embed.add]]\ncharacter = "${row}"\nid = "${hex32(HEAD.crc32(row))}"\nhead = "_face/${FACE_DIR}/${row}/${row}.g4tx"\n`
           + ['hair', 'face', 'iris', 'skin'].map(k => `${k} = "${mx[k]}"\n`).join('') + `zones = { face = "Miximax/${row}_face.png"${mx.hair ? `, hair = "Miximax/${row}_hair.png"` : ''} }\n`; } }
+      else if (face.pack && !face.pack.code && face.pack.cells.head_texture_path) {   // a pack made before the converter kept the code
+        const k = face.pack.cells, rgb = v => v ? '#' + String(v).replace(/^0x|^#/i, '').slice(0, 6).toUpperCase() : '', sk = rgb(skin || k.skin_color);
+        // a pack's head is a mod file too (97_CUSTOM), so VRFW needs its colour keys as well; no zones: the keys decide
+        // shortcut: a two-coloured pair of eyes gives its first colour only; paint zones from the converter if a fusion looks wrong
+        chars += `\n# its miximax colours (avatar pack): as a partner it gives them, as a base its head takes the partner's\n[[add.embed]]\ntype = "VRFW.Character.MiximaxPalette"\nif_mod = "VictoryRoadDeluxe"\n\n[[add.embed.add]]\ncharacter = "${row}"\nid = "${hex32(HEAD.crc32(row))}"\nhead = "${k.head_texture_path}"\n`
+          + `hair = "${rgb(c.packHair || face.pack.hair)}"\nface = "${sk}"\niris = "${rgb(k.col_17)}"\nskin = "${sk}"\n`; }
       const pr = await portraitOf(c.face);
-      if (!c.look2 && pr) { looks += `\n[[VRFW.LookSprite]]\nface = "${row}"\nfrom = "${pr.code}"\n`; nLooks++; }
-      if (c.height !== 1) { const h = c.height.toFixed(2); scale += `\n[[add]]\nid = ${hex32(HEAD.crc32(row))}  # ${row}\nfrom = ${bodyCrc(c.body)}\ncells = { ${['field', 'soccer', 'menu', 'menuLooksFirst', 'follower', 'addchara', 'rpgBattle', 'menuLooksVS'].map(k => `${k} = ${h}`).join(', ')} }\n`; nScale++; }
+      if (!c.look2 && !face.pack && pr) { looks += `\n[[VRFW.LookSprite]]\nface = "${row}"\nfrom = "${pr.code}"\n`; nLooks++; }
+      if (c.height !== 1) { const big = /^body_(big|muscle)/.test(c.body); /* the game's own row draws these at 0.9 in the menus */ scale += `\n[[add]]\nid = ${hex32(HEAD.crc32(row))}  # ${row}\nfrom = ${bodyCrc(c.body)}\ncells = { ${['field', 'soccer', 'menu', 'menuLooksFirst', 'follower', 'addchara', 'rpgBattle', 'menuLooksVS'].map(k => `${k} = ${(c.height * (big && k.startsWith('menu') ? 0.9 : 1)).toFixed(3)}`).join(', ')} }\n`; nScale++; }
     }
     files['Characters/characters.toml'] = state.chars.length ? chars : '';
     files['Characters/characters.looks.toml'] = nLooks ? looks : '';
+    // the packs' hair and glasses: their models and textures, as VRFW.LookExmesh (one per exmesh id, whichever character uses it)
+    const exm = new Map(); for (const c of packs) for (const x of (BY.get(c.face).pack.exmesh || [])) exm.set(x.id, x);
+    files['Characters/avatars.looks.toml'] = exm.size ? `type = "VRFW.Look"\n# the hair and glasses of the avatar packs\n` + [...exm.values()].map(x => `\n[[VRFW.LookExmesh]]\nid = ${tstr(x.id)}\nrows = [\n  [${tstr(x.model)}, ${tstr(x.tex)}, ${x.group || 0}],  # last cell: skeleton of the body (0 normal, 1 small, 2 tall)\n]\n`).join('') : '';
     files['Characters/characters.scale.toml'] = nScale ? scale : '';
     // the recoloured heads: the head files copied under the character's code, the face sheet / hair / portrait recoloured
     for (const [i, c] of own.entries()) {
@@ -419,14 +496,29 @@ async function generate(auto) {
       files[`${dir}/game_file.toml`] = gameFileToml(`chr/_face/${FACE_DIR}/${row}`);
       if (pr && pr.bytes) { const p = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes; for (const e of G4TX.parse(p).ents) { const img = G4TX.decodeEntry(p, e); if (img) G4TX.replaceEntry(p, e, HEAD.recolorPortrait(img.data, img.w, img.h, pal, to, c.look2 && c.look2.fix || [], await portraitLab(c.face, img))); } bins[`Characters/Faces/face/${row}_l.g4tx`] = p; }
     }
-    if (own.some(c => bins[`Characters/Faces/face/${rowOf(c)}_l.g4tx`])) files['Characters/Faces/face/game_file.toml'] = gameFileToml('menu/200_icon/10_icon_chr/face');
+    // the avatar packs: their portrait under the character's code, their files copied as they are (one game folder each)
+    for (const c of packs) {
+      const row = rowOf(c), pr = await portraitOf(c.face); if (pr && pr.bytes) bins[`Characters/Faces/face/${row}_l.g4tx`] = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes;
+      const walk = async (d, path) => { for await (const [n, h] of d.entries()) {
+        if (h.kind === 'directory') await walk(h, [...path, n]);
+        else if (path.length > 2 && !path.includes('menu')) {   // common|dx11 / <game folder…> / file; the portrait is written above
+          const gp = path.slice(1).join('/'), dir = `Characters/Avatars/${path.at(-1)}`;
+          const b = new Uint8Array(await (await h.getFile()).arrayBuffer()), rel = [...path, n].join('/');
+          for (const m of c.packHair && BY.get(c.face).pack.hairMaterials || []) if (m.file === rel) { const dv = new DataView(b.buffer), hc = [1, 3, 5].map(k => parseInt(c.packHair.slice(k, k + 2), 16) / 255); m.scale.forEach((f, k) => dv.setFloat32(m.at + 4 * k, Math.min(1, hc[k] * f), true)); }
+          bins[`${dir}/${n}`] = b; bins[`${dir}/game_file.toml`] = gameFileToml(gp);   // bins: written after the Avatars folder is cleared
+        } } };
+      // shortcut: two characters of one pack share its files, so the last one's hair colour wins for both; give each its own copy if that is wanted
+      const top = faces.get(c.face); for (const k of ['common', 'dx11']) { try { await walk(await top.getDirectoryHandle(k), [k]); } catch (e) { /* none */ } }
+    }
+    if ([...own, ...packs].some(c => bins[`Characters/Faces/face/${rowOf(c)}_l.g4tx`])) files['Characters/Faces/face/game_file.toml'] = gameFileToml('menu/200_icon/10_icon_chr/face');
     const bad = tomlError(files); if (bad) { status(T('Nothing was written: {file} is not valid ({err}).', bad), 'err'); return false; }
     await tell('Writing the files…');
     for (const [p, text] of Object.entries(files)) { if (text) await writeAt(`${MOD}/${p}`, text); else await rmEntry([MOD, ...p.split('/')]); }
     await rmEntry([MOD, 'Characters', 'Miximax']);   // zones of characters deleted
+    await rmEntry([MOD, 'Characters', 'Avatars']);   // the packs' files, written again below
     for (const [p, b] of Object.entries(bins)) await writeAt(`${MOD}/${p}`, b);
     // heads and portraits of characters deleted (or no longer recoloured)
-    try { const d = await dirAt([MOD, 'Characters', 'Faces']), keep = new Set(own.map(rowOf)), old = []; for await (const [n, h] of d.entries()) if (h.kind === 'directory' && /^c97\d{6}$/.test(n) && !keep.has(n)) old.push(n); for (const n of old) await d.removeEntry(n, { recursive: true });
+    try { const d = await dirAt([MOD, 'Characters', 'Faces']), keep = new Set([...own, ...packs].map(rowOf)), old = []; for await (const [n, h] of d.entries()) if (h.kind === 'directory' && /^c97\d{6}$/.test(n) && !keep.has(n)) old.push(n); for (const n of old) await d.removeEntry(n, { recursive: true });
       const fd = await d.getDirectoryHandle('face'), gone = []; for await (const [n] of fd.entries()) if (/_l\.g4tx$/.test(n) && !bins[`Characters/Faces/face/${n}`]) gone.push(n); for (const n of gone) await fd.removeEntry(n);
       if (!files['Characters/Faces/face/game_file.toml']) await d.removeEntry('face', { recursive: true }); } catch (e) { /* nothing there */ }
     writtenState.set(MOD, JSON.stringify(state));
@@ -439,8 +531,7 @@ $('#write').onclick = () => generate(false);
 function applyLang() {
   document.documentElement.lang = LANG; $('#lang').value = LANG;
   $('#sub').textContent = T('New players with the head, body and card you choose, for Inazuma Fantasy (needs VRFW)');
-  $('#pick').textContent = kept.mods ? T('Reconnect «{name}»', { name: kept.mods.name }) : T('Choose the app\'s mods folder…'); $('#gplbl').textContent = T('Game’s «mods» folder'); $('#gamepathsave').textContent = T('Save the folder'); watchLink();
-  $('#facepick').textContent = kept.faces ? T('Reconnect «{name}»', { name: kept.faces.name }) : T('Choose the folder of the heads…');
+  folderButtons(); $('#gplbl').textContent = T('Game’s «mods» folder'); $('#gamepathsave').textContent = T('Save the folder'); watchLink();
   if (!faces) $('#facewhere').textContent = T('Required: the «face» folder that came with the app, one folder per character with the game\'s files of its head.');
   $('#search').placeholder = T('Search the head: name or code…');
   if (root) $('#where').textContent = T('Folder: {name}', { name: root.name });
@@ -454,11 +545,4 @@ function applyLang() {
 }
 $('#lang').addEventListener('change', () => { LANG = $('#lang').value; try { localStorage.setItem('customchars-lang', LANG); } catch (e) { /* not kept */ } applyLang(); });
 applyLang();
-(async () => {   // the folders of the last session: straight back if the browser still allows them, else a «Reconnect» button
-  for (const [k, mode, use] of [['mods', 'readwrite', useMods], ['faces', 'read', useFaces]]) {
-    let h; try { h = await idb('readonly', st => st.get(k)); } catch (e) { continue; } if (!h) continue;
-    let p = 'prompt'; try { p = await h.queryPermission({ mode }); } catch (e) { continue; }
-    if (p === 'granted') await use(h); else kept[k] = h;
-  }
-  applyLang();
-})();
+connectFolders(null, null);   // the folders of the last session: straight back if the browser still allows them, else a «Reconnect» button

@@ -1,4 +1,4 @@
-CUSTOM CHARACTERS 1.0 - jogadores novos para o Inazuma Fantasy
+CUSTOM CHARACTERS 2.0 - jogadores novos para o Inazuma Fantasy
 
   1. Descompacta tudo primeiro (a app não funciona dentro do zip), NÃO
      dentro da pasta mods do jogo (a app não é um mod) nem dentro de
@@ -22,6 +22,22 @@ CUSTOM CHARACTERS 1.0 - jogadores novos para o Inazuma Fantasy
   6. Com o jogo fechado, clica em "Gerar o mod" e liga "Custom Characters" no
      launcher. As tuas personagens estão no separador "Fantasy" do banco.
 
+  AVATARES DO EDITOR DO JOGO (a pasta "Avatar Converter", dentro desta)
+  7. Abre "Avatar Converter\Avatar Converter.exe" (com a pasta "_internal"
+     junto). Cola o código de um avatar do editor de personagens do jogo,
+     escreve o nome, escolhe a voz e clica em "Generate". A primeira vez
+     demora mais: cria a cache dele ao lado do .exe.
+  8. Nesta app, recarrega a página (F5) e religa as duas pastas: o avatar entra
+     na lista sozinho, com o corpo, a altura e a voz. Muda o que quiseres e
+     clica em "Gerar o mod".
+  - Deixa a pasta "Avatar Converter" dentro da "Custom Characters" (assim
+    encontra a pasta "face" sozinho) e fora de Program Files. Se não
+    encontrar o jogo ou a pasta "face", pede-os uma vez.
+  - Um avatar que apagues da lista não volta sozinho; para o tirar de vez,
+    apaga a pasta dele (c975...) dentro da "face".
+
+  - A app lembra-se das duas pastas: da próxima vez voltam sozinhas, ou com
+    um clique em "Religar".
   - A app só escreve dentro da pasta mods dela (mods\CustomCharacters e os
     mods criados com "+ Novo"). Nada sai do teu computador.
   - Precisa do Inazuma Fantasy 0.4.6 (VRFW 0.4.6) ou mais recente.

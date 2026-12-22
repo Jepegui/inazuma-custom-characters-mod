@@ -1,4 +1,4 @@
-CUSTOM CHARACTERS 1.0 - new players for Inazuma Fantasy
+CUSTOM CHARACTERS 2.0 - new players for Inazuma Fantasy
 
   1. Unzip everything first (the app does not work from inside a zip),
      NOT inside the game's mods folder (the app is not a mod), nor inside
@@ -23,6 +23,22 @@ CUSTOM CHARACTERS 1.0 - new players for Inazuma Fantasy
      "Custom Characters" in the launcher. Your characters are in the
      "Fantasy" tab of the bank.
 
+  AVATARS FROM THE GAME'S EDITOR (the "Avatar Converter" folder, inside this one)
+  7. Open "Avatar Converter\Avatar Converter.exe" (keep its "_internal"
+     folder with it). Paste the code of an avatar of the game's character
+     editor, type the name, choose the voice and click "Generate". The first
+     time takes longer: it builds its cache next to the .exe.
+  8. In this app, reload the page (F5) and reconnect both folders: the avatar
+     joins the list by itself, with its body, height and voice. Change
+     anything you like, then click "Generate the mod".
+  - Keep the "Avatar Converter" folder inside "Custom Characters" (it finds
+    the "face" folder by itself) and outside Program Files. If it cannot find
+    the game or the "face" folder, it asks for them once.
+  - An avatar you delete from the list does not come back by itself; to get
+    rid of it for good, delete its folder (c975...) in "face".
+
+  - The app remembers both folders: next time they come back by themselves,
+    or with one click on "Reconnect".
   - The app only writes inside its own mods folder (mods\CustomCharacters and
     the mods you make with "+ New"). Nothing leaves your computer.
   - Needs Inazuma Fantasy 0.4.6 (VRFW 0.4.6) or newer.

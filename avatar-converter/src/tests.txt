@@ -1,0 +1,12 @@
+Test avatars: codes of the game's character editor.
+Test 1: DwKb 95HF isqJ N4si 9ceA ghCj 88$X &Uqh a6Mq tnwq mC*R 3=ip WGn? ?a>F U*&D wqpn ws5c k>3? rp65 M
+Test 2: D*Kb 95HF j5qJ N4si 9ceA ghCj 88$X &Uqh a6Mq tnwq mC*R 3=ip WGn? ?a>F U*&D wqpn ws5c k>3? rp6p r
+Test 3: D#KJ 95HF j?qJ N4si 9ceA ghCj 88$X &Uqh a6Mq tnwq mC*R 3=ip WGn? ?a>F U*&D wqpn ws5c k>3? rp7m d
+Test 4: DuKb 95HF iiqJ N4si 9ceA ghCj 88$X &Uqh a6Mq tnwq mC*R 3=ip WGn? ?a>F U*&D wqpn ws5c k>3? rpJS w
+Test 5: DxKA S5JP aat6 c#JR k$Us Wa6# q8vY aJf3 B3wq pDwq pvXM 9QFp WGup #YCB ijWD wqsP iCDc k>3? rpBh R
+Test 6: DuuB iDHq UeXB jwEi VepD wqDw rhj= qpDw qDwq pDwq e37Q FKVt VB*i -n+D BTbD dkfD wqDc k>3? rp4? Q
+Test 7: DvKb hw+7 aHqJ =?>W bgpD PqD& B&ve djg< c4Mq pDwq mC*M 9jKp WGw? uMcA mdWD wqpD wqDc k>3? rp3i g
+Test 8: D$uj 7D+7 ct3J NPq4 sepD wqDw y$-+ h>p& $5j= U<ea AdnR GfPp PFt* ri*E DiED wqk* #e9c k>3? rpGt H
+teste9: D&Hi x*?F UwX5 m4nj 35pi Mq4* ehbX qpew q3wq pDwq k4#K CpJS Y4h5 $VJB q<6n $&&D wqDc k>3? rpH- v
+teste10: D#si x*?F UwX5 m4nj 35pi Mq4* fhbY yXyw q3wq pDwq k4#K CpJS Y4h5 $VJB q<6n $&&D wqDc k>3? rp3G V
+teste11: Dxsi x*?F aMq5 m4nj 35pi Mq4* fhbY yXyw q3wq pDwq k4#K CpJS Y4h5 $VJB q<6n $&$n gxHc k>3? rp5D &

@@ -9,7 +9,7 @@ read = lambda *p: open(os.path.join(here, 'src', *p), encoding='utf-8', newline=
 # data.js names each table of data/ as /*DATA:<file>*/: the JSON goes in as it is
 data = re.sub(r'/\*DATA:(\w+)\*/', lambda m: read('data', m.group(1) + '.json'), read('data.js'))
 js = lambda x: '<script>' + x + '</script>\n'
-scripts = (js(read('lib', 'toml.min.js')) + js(read('codec.js')) + js(read('head.js')) + js(read('viewer3d.js'))
+scripts = (js(read('lib', 'toml.min.js')) + js(read('lib', 'folders.js')) + js(read('codec.js')) + js(read('head.js')) + js(read('viewer3d.js'))
            + js(read('i18n.js') + data + read('app.js')))
 html = read('page.html').replace('<!--SCRIPTS-->\n', scripts)
 out = os.path.join(here, 'app', 'custom-characters.html')
