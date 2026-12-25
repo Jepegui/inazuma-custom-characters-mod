@@ -122,6 +122,9 @@ def build(code, row, out, headshot=None, crop=None):
     look_body = {1: 1, 2: 0, 3: 3, 4: 1, 5: 2, 6: 2, 7: 3}[int(r[1])]
     # added chest of the girls (field 3: small, medium, large; the game's own labels) -> chara_model col 31 = 1, 2, 3
     body_cells = {'col_31': int(r[3]) + 1 if r[0] else 0}
+    # outfit style (fields 77-79: collar, sleeves, hem), as the game reads its own avatars (nie.exe v7.2.1 RVA 0x1738410, 0x180D883):
+    # col 12 raised collar, col 13 shirt out, col 32 cut of the kit (1 bare shoulders, 7 knotted shirt); 0 too, over the base row's
+    body_cells.update(col_12=int(r[77] == 1), col_13=int(r[79] == 1), col_32=1 if r[78] == 1 else 7 if r[79] == 2 else 0)
     # a borrowed row forces its own body's shirt (col 2): cleared. Its outfit has no version for the girls' big and tall bodies
     # (they got a boy's shoulders): the one that has all 18
     if borrowed: body_cells['col_2'] = 0

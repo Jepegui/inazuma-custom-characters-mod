@@ -28,8 +28,10 @@ def read_code(code):
     if len(code) != 77: raise Refused(f'The code has {len(code)} characters and should have 77 (not counting spaces). Copy it again.')
     bad = sorted(set(code) - set(avcode.A))
     if bad: raise Refused('The code has characters the game does not use: ' + ' '.join(bad))
-    ver, r = avcode.unpack(code)
-    if ver != 1 or any(v > f[1] for v, f in zip(r, avcode.FIELDS)): raise Refused('The code is not valid: at least one character is wrong.')
+    wrong = 'The code is not valid: at least one character is wrong. Check it against the game, capital and small letters too (D and d are different).'
+    try: ver, r = avcode.unpack(code)
+    except ValueError: raise Refused(wrong) from None
+    if ver != 1 or any(v > f[1] for v, f in zip(r, avcode.FIELDS)): raise Refused(wrong)
     if (r[0], r[1]) not in BODY:
         raise Refused(f'{"Female" if r[0] else "Male"} body {r[1]}: not supported by the converter yet.')
     return code, r
@@ -49,11 +51,12 @@ def generate(code, name, voice, out):
     if not name: raise Refused('Type the character\'s name.')
     if not os.path.isdir(out): raise Refused(f'The destination folder does not exist:\n{out}')
     code, r = read_code(code)
-    import build_avatar
+    import build_avatar, hairtex
     row = free_row(out); final = os.path.join(out, f'{row}_{re.sub(r"\s+", "_", name)}')
     with tempfile.TemporaryDirectory() as t:
         t = t.replace('\\', '/'); raw, pack = t + '/raw', t + '/pack'
         res = build_avatar.build(code, row, raw)
+        res['hairs'] = hairtex.merge_files(raw + '/Hair', res['hairs'])   # leaves one of the model's three extra pieces for an accessory
         for kind in ('Head', 'Hair'):
             for i in os.listdir(f'{raw}/{kind}') if os.path.isdir(f'{raw}/{kind}') else []:
                 for f in os.listdir(f'{raw}/{kind}/{i}'):
@@ -78,6 +81,7 @@ def generate(code, name, voice, out):
         try: shutil.copytree(pack, part); os.rename(part, final)
         except BaseException: shutil.rmtree(part, ignore_errors=True); raise
     notes = []
+    if sum(n.startswith('hair') for _, n, _ in res['hairs']) > 1: notes.append('The fringe and the back hair could not be joined: they use two of the three places for extra pieces, so there may be none left for an accessory.')
     if r[1] in (3, 7): notes.append('Big or muscular body: the size of the ears is an estimate, check it in the game.')
     return final, notes
 

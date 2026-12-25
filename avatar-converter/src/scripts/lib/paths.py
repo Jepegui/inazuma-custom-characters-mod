@@ -1,5 +1,5 @@
 """Where things are on this PC: the game (found through Steam), the few Inazuma Fantasy files used as containers, the cache."""
-import os, sys, zipfile
+import atexit, os, shutil, sys, tempfile, zipfile
 FROZEN = getattr(sys, 'frozen', False)
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(sys.executable) if FROZEN else os.path.abspath(os.path.join(HERE, '..', '..', '..'))
@@ -18,12 +18,14 @@ if not GAME:   # not in any Steam library: the folder the user chose in the wind
 VRMOD = os.path.join(GAME, 'mods', 'InazumaFantasy.vrmod')
 if not os.path.isfile(VRMOD): raise RuntimeError('mods\\InazumaFantasy.vrmod is not in the game\'s folder: the converter needs Inazuma Fantasy installed.')
 COMMUNITY = 'Content/Characters/Series/IECommunity/'
-FANTASY = CACHE + '/fantasy/' + COMMUNITY
+TMP = tempfile.mkdtemp(prefix='avatar-converter-').replace('\\', '/')   # one per run: two converters open at once must not write the same files
+atexit.register(shutil.rmtree, TMP, True)
+FANTASY = TMP + '/' + COMMUNITY
 
 def extract(*starts):
-    """copy the Fantasy files whose path (after IECommunity/) starts so into the cache, again at every start: the mod updates"""
+    """copy the Fantasy files whose path (after IECommunity/) starts so into this run's folder"""
     with zipfile.ZipFile(VRMOD) as z:
         for n in z.namelist():
-            if n.startswith(tuple(COMMUNITY + s for s in starts)): z.extract(n, CACHE + '/fantasy')
+            if n.startswith(tuple(COMMUNITY + s for s in starts)): z.extract(n, TMP)
 
 extract('c90800070_Finn/', 'c90800210_', 'c90800030_White/Models/h908000302/', 'c90800130_K/Models/h908001301/')

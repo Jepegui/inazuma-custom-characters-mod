@@ -1,12 +1,14 @@
 """An editor hair -> a Fantasy-style baked hair: own texture <id>_hair_10* (shading tile cut from the editor's hair atlas),
 UVs moved from the atlas tile to 0..1, material pointing at the own texture. Self-check against the Fantasy's White (hairB032)."""
-import struct, re, zlib
+import struct, re, shutil, zlib
 import numpy as np, etcpak
 from PIL import Image
 from fonte import F_
 from paths import CACHE, FANTASY
 from tex import g4tx
 from avatar_head import rename_tex
+from avatar_build import _boxes
+from moteur.modele import _table as T
 def _check_tex(tx):
     n=struct.unpack_from('<H',tx,0x20)[0]; deb,noms=images(tx); t0=tx.find(struct.pack('<I',zlib.crc32(noms[0].encode())))
     crcs=struct.unpack_from('<%dI'%n,tx,t0); assert list(tx[t0+4*n:t0+5*n])==sorted(range(n),key=lambda i:crcs[i])
@@ -66,6 +68,64 @@ def bake(md,mg,new_id,mtex=None,rows=32):
         tex=put_image(tex,old+'_'+s,im.crop((tx*tw,ty*th,(tx+1)*tw,(ty+1)*th)))
     tex=rename_tex(tex,old,new_id); _check_tex(tex)
     return retex(md,new_id), remap_uv(md,mg,tx,ty,rows), tex
+def _stack(a,b):
+    """two hair textures of the same sizes -> one, a's images above b's; the BC7 blocks are copied, nothing is recompressed.
+    None if the sizes differ"""
+    da,na=images(a); db,_=images(b); d=bytearray(a[:da])
+    for k,nm in enumerate(na):
+        e=0x60+k*0x30; off,t=struct.unpack_from('<II',a,e+4); ob,tb=struct.unpack_from('<II',b,e+4)
+        A,B=bytearray(a[da+off:da+off+t]),b[db+ob:db+ob+tb]
+        if A[:148]!=B[:148]: return None
+        if nm.endswith('_hair_10sp'):   # looked up by angle, not by UV: one is enough
+            if A!=B: return None
+        else:
+            h,w=struct.unpack_from('<II',A,12); pay=b''; q=148
+            for i in range(struct.unpack_from('<I',A,28)[0]):
+                s=max((w>>i)+3>>2,1)*max((h>>i)+3>>2,1)*16; pay+=A[q:q+s]+B[q:q+s]; q+=s
+            assert q==t; top=w*h*2
+            A=A[:148]+pay; struct.pack_into('<I',A,12,2*h); struct.pack_into('<I',A,20,2*struct.unpack_from('<I',A,20)[0])
+            struct.pack_into('<I',d,e+0xC,top); struct.pack_into('<H',d,e+0x1A,2*h)
+        struct.pack_into('<II',d,e+4,len(d)-da,len(A)); d+=A; d+=b'\0'*(-len(A)%16)
+    struct.pack_into('<I',d,0x2C,len(d)-da)
+    return bytes(d)
+def merge(a,b):
+    """two baked hairs (md,mg,g4tx), fringe and back -> one with a's names, so they take one of the model's three extra
+    pieces: one mesh, the textures one above the other. None if they do not fit together (they stay two)"""
+    (ma,ga,ta),(mb,gb,tb)=a,b; tex=_stack(ta,tb)
+    # same single mesh, vertex layout, material and colour; only names, texture and bones used may differ
+    if tex is None or any(m[0x20:0x24]!=b'\1\0\1\0' or m[0xDE]!=68 for m in (ma,mb)) or ma[0xF0:0x34C]!=mb[0xF0:0x34C]: return None
+    pals,V,I=[],[],[]
+    for m,g in ((ma,ga),(mb,gb)):
+        vb,ib,nv,ni=struct.unpack_from('<4I',m,0xA0); s,c=struct.unpack_from('<HB',m,0xDA); ib+=struct.unpack_from('<I',m,0x5C)[0]
+        bones=struct.unpack_from('<%dI'%((T(m,0x76)-T(m,0x74))//4),m,T(m,0x74))
+        pals.append([bones[i] for i in struct.unpack_from('<%dH'%c,m,T(m,0x82)+2*s)])
+        V.append(np.frombuffer(g,np.uint8,nv*68,vb).reshape(nv,68).copy()); I.append(np.frombuffer(g,'<u2',ni,ib).astype(np.int64))
+    bones=list(struct.unpack_from('<%dI'%((T(ma,0x76)-T(ma,0x74))//4),ma,T(ma,0x74))); pal=list(dict.fromkeys(pals[0]+pals[1]))
+    if not set(pal)<=set(bones) or len(V[0])+len(V[1])>65535: return None
+    h=max(struct.unpack_from('<H',ta,0x7A+0x30*k)[0] for k in range(6))
+    for k in (0,1):
+        j=V[k][:,52:60]; w=V[k][:,36:52].copy().view('<u2')>0; assert j[w].max()<len(pals[k])
+        V[k][:,52:60]=np.where(w,np.array([pal.index(c) for c in pals[k]]+[0]*(256-len(pals[k])))[j],0)
+        v=V[k][:,66:68].copy().view('<u2')/65535   # held half a pixel inside its own half, so the other's does not show at the edge
+        V[k][:,66:68]=np.round((np.clip(v,.5/h,1-.5/h)+k)/2*65535).astype('<u2').view(np.uint8)
+    vb=np.vstack(V).tobytes(); ib=np.concatenate([I[0],I[1]+len(V[0])]).astype('<u2').tobytes()
+    start=len(vb)+(-len(vb)%64); mg=vb.ljust(start,b'\0')+ib; mg+=b'\0'*(-len(mg)%64)
+    p,q=T(ma,0x82),T(ma,0x84); new=struct.pack('<%dH'%len(pal),*(bones.index(c) for c in pal)); new+=b'\0'*(-len(new)%4)
+    md=bytearray(ma[:p]+new+ma[q:])
+    for o in (0x84,0x86): struct.pack_into('<H',md,o,struct.unpack_from('<H',md,o)[0]+(len(new)-(q-p))//4)   # the tables after the palette
+    struct.pack_into('<I',md,0xC,len(md)-0xA0); struct.pack_into('<II',md,0x50,len(vb),len(ib)); struct.pack_into('<I',md,0x5C,start)
+    struct.pack_into('<4I',md,0xA0,0,0,len(V[0])+len(V[1]),len(ib)//2); struct.pack_into('<I',md,0xD0,len(ib)//6); struct.pack_into('<HB',md,0xDA,0,len(pal))
+    return _boxes(md,mg),mg,tex
+def merge_files(top,hairs):
+    """the fringe and back hair of build_avatar.build, in top/<id>/<id>.*, made one -> the new list of pieces"""
+    two=[h for h in hairs if h[1].startswith('hair')]
+    if len(two)!=2: return hairs
+    f=[[f'{top}/{h[0]}/{h[0]}.{e}' for e in ('g4md','g4mg','g4tx')] for h in two]
+    one=merge(*([open(p,'rb').read() for p in ps] for ps in f))
+    if one is None: return hairs
+    for p,b in zip(f[0],one): open(p,'wb').write(b)
+    shutil.rmtree(f'{top}/{two[1][0]}')
+    return [(two[0][0],f'{two[0][1]}+{two[1][1]}',two[0][2])]+[h for h in hairs if h not in two]
 if __name__=='__main__':
     from hair import to_model_space
     W=FANTASY + 'c90800030_White/Models/h908000302/h908000302.'

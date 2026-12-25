@@ -15,7 +15,7 @@ const STN = s => T({ kick: 'Kick', control: 'Control', technique: 'Technique', p
 
 // ---------- the mods folder and the mods made with the app
 const FIRST_MOD = 'CustomCharacters', TAG = '# CUSTOMCHARS ';
-const FILES_REV = 9;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
+const FILES_REV = 14;   // raise when generate() writes something new: every mod is written again once, when the folder is connected
 let root = null, MOD = FIRST_MOD, allMods = [], state = null, cur = null;   // cur = { face (a CHARS entry), edit (a char of state) or null }
 const modName = (m = { folder: MOD, state }) => m.state.name || (m.folder === FIRST_MOD ? 'Custom Characters' : m.folder);
 const newUid = () => 'abcdefghijkmnpqrstuvwxyz'[Math.floor(Math.random() * 24)] + Math.random().toString(36).slice(2, 5).padEnd(3, '0');
@@ -121,15 +121,25 @@ async function watchLink() {
 
 // ---------- the folder of the game's heads (face\<code>_<Name>\common\…, dx11\…: the game's own paths), for the icons and the recoloured heads
 let faces = null;   // code -> folder handle
+const OWNACC = new Map(), SKELS = ['c000101', 'c000201', 'c000301', 'c000401'];   // accessory packs by id; the rigs by VRFW.LookExmesh's number
+// the model's cell an accessory goes in: a pack's hair and glasses take some of the three; none free = no accessory
+const accSlot = f => f.pack ? ['exmesh_1', 'exmesh_2', 'exmesh_3'].find(k => !+f.pack.cells[k] && typeof f.pack.cells[k] !== 'string') : 'exmesh_1';
 const FACE_FILES = code => ({ md: ['common', 'chr', '_face', '*', code, code + '.g4md'], mg: ['common', 'chr', '_face', '*', code, code + '.g4mg'], tx: ['dx11', 'chr', '_face', '*', code, code + '.g4tx'], icon: ['dx11', 'menu', '200_icon', '10_icon_chr', 'face', code + '_l.g4tx'] });
-async function faceFile(code, kind) {   // bytes of one of a head's files, or null ('*' = the series folder, whatever its name)
+async function faceFile(code, kind, acc) {   // bytes of one of a head's files, or null ('*' = the series folder, whatever its name)
   const top = faces && faces.get(code); if (!top) return null;
   const walk = async (d, parts) => {
     if (parts.length === 1) { try { return new Uint8Array(await (await (await d.getFileHandle(parts[0])).getFile()).arrayBuffer()); } catch (e) { return null; } }
     if (parts[0] === '*') { for await (const [, h] of d.entries()) if (h.kind === 'directory') { const r = await walk(h, parts.slice(1)); if (r) return r; } return null; }
     try { return await walk(await d.getDirectoryHandle(parts[0]), parts.slice(1)); } catch (e) { return null; }
   };
-  return walk(top, FACE_FILES(code)[kind]);
+  const parts = FACE_FILES(code)[kind]; if (acc) parts.push(parts.pop().replace('.g4tx', `_${acc}.g4tx`));
+  return walk(top, parts);
+}
+// a head's meshes and where its eyes are (null: no whites on its sheet, as a mask or closed eyes); no meshes without its files
+async function headShape(code) {
+  const [md, mg, tx] = await Promise.all(['md', 'mg', 'tx'].map(k => faceFile(code, k))); if (!md || !mg || !tx) return { meshes: [], eye: null };
+  const e = G4TX.parse(tx).ents.find(x => x.name === code + '_10' || x.name === code + '_parts_10'), img = e && G4TX.decodeEntry(tx, e), meshes = parseG4M(md.buffer, mg.buffer);   // parts: an avatar's
+  return { meshes, eye: img ? HEAD.eyesAt(meshes, img) : null };
 }
 async function useFaces(h) {
   if (!h) return;
@@ -142,6 +152,13 @@ async function useFaces(h) {
     if (!/^0x[0-9A-F]{8}$/i.test(pack.from || '') || typeof pack.cells !== 'object') throw new Error('bad avatar.json');
     const c = { code, name: d.name.slice(10).replace(/_/g, ' '), body: pack.body || 'body_male', sk: pack.sk || 'c000101', ex: [], card: 0, pack }; CHARS.push(c); BY.set(code, c);
   } catch (e) { /* not a pack */ } }
+  // accessory packs: a folder h<9 digits>_<Name> with an accessory.json, a model made outside the app; offered to the heads of its rig (those of the normal rig to all)
+  for await (const [n, d] of h.entries()) { const id = (/^(h\d{9})(?:_|$)/.exec(n) || [])[1]; if (!id || d.kind !== 'directory') continue; try {
+    const a = JSON.parse(await (await (await d.getFileHandle('accessory.json')).getFile()).text());
+    if (!Array.isArray(a.names) || a.names.length !== 3 || !SKELS.includes(a.sk) || typeof a.model !== 'string' || typeof a.tex !== 'string') throw new Error('bad accessory.json');
+    if (a.fit && ![a.fit.centre, a.fit.radii].every(v => Array.isArray(v) && v.length === 3 && v.every(x => Number.isFinite(x))) || a.fit && !a.fit.radii.every(x => x > 0) || 'eyes' in a && !Number.isFinite(a.eyes) || 'models' in a && !(Array.isArray(a.models) && a.models.length === SKELS.length && a.models.every(m => typeof m === 'string'))) throw new Error('bad accessory.json');
+    if (!OWNACC.has(id)) ACCS.unshift({ id, file: id }); OWNACC.set(id, { id, model: a.model, tex: a.tex, group: SKELS.indexOf(a.sk), dir: d, fit: a.fit, eyes: a.eyes, models: a.models }); ACCNAME[id] = [...a.names, a.sk];
+  } catch (e) { /* not an accessory */ } }
   faces = m; folders.keep('faces', h); icons.clear(); $('#facewhere').textContent = T('Heads: {n} character(s) in «{name}».', { n: m.size, name: h.name });
   for (const [code, d] of m) { const c = BY.get(code), nm = d.name.slice(10).replace(/_/g, ' '); if (c && !c.name && nm) c.name = nm; }
   applyLang(); addPacks();
@@ -149,18 +166,20 @@ async function useFaces(h) {
 // icons: the head-only picture of each portrait (<code>_2_l00), decoded when its row is on screen
 // a head without a portrait of its own (variants like c01000101, c11010221: the game has none) shows its base version's
 // (same code ending in 0, else another folder of the same name)
-async function portraitOf(code) {
+// with an accessory pack on (acc): the head's own picture wearing it, if its folder has one (<code>_l_<accessory>.g4tx)
+async function portraitOf(code, acc) {
   if (!faces) return { code, bytes: null };   // generating before the heads folder is chosen: the game's own portrait
+  if (OWNACC.has(acc)) { const d = await faceFile(code, 'icon', acc); if (d) return { code, bytes: d }; }
   const top = faces && faces.get(code), name = top ? top.name.slice(10) : '';
   const tries = [code, code.slice(0, 8) + '0', ...[...faces.entries()].filter(([c, d]) => c !== code && name && d.name.slice(10) === name).map(([c]) => c)];
   for (const c of [...new Set(tries)]) { const d = await faceFile(c, 'icon'); if (d) return { code: c, bytes: d }; }
   return null;
 }
 const icons = new Map();
-async function iconOf(code) {
-  if (icons.has(code)) return icons.get(code);
-  const p = (async () => { const pr = await portraitOf(code); if (!pr || !pr.bytes) return null; const d = pr.bytes, ents = G4TX.parse(d).ents, e = ents.find(x => x.name.endsWith('_2_l00')) || ents.at(-1), img = G4TX.decodeEntry(d, e); return img ? new ImageData(img.data, img.w, img.h) : null; })().catch(() => null);
-  icons.set(code, p); return p;
+async function iconOf(code, acc = '') {
+  if (icons.has(code + acc)) return icons.get(code + acc);
+  const p = (async () => { const pr = await portraitOf(code, acc); if (!pr || !pr.bytes) return null; const d = pr.bytes, ents = G4TX.parse(d).ents, e = ents.find(x => x.name.endsWith('_2_l00')) || ents.at(-1), img = G4TX.decodeEntry(d, e); return img ? new ImageData(img.data, img.w, img.h) : null; })().catch(() => null);
+  icons.set(code + acc, p); return p;
 }
 function drawInto(canvas, img) { const c = canvas.getContext('2d'); c.clearRect(0, 0, canvas.width, canvas.height); if (!img) return; const t = document.createElement('canvas'); t.width = img.width; t.height = img.height; t.getContext('2d').putImageData(img, 0, 0); c.drawImage(t, 0, 0, canvas.width, canvas.height); }
 const seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); iconOf(e.target.dataset.code).then(img => drawInto(e.target, img)); } }, { root: $('#list') });
@@ -215,13 +234,13 @@ function open(face, edit) {
   cur = { face, edit, fixes: [...(edit && edit.look2 && edit.look2.fix || [])] }; const p = edit || defaults(face), files = faces && faces.has(face.code) && !face.pack, ed = $('#editor');
   const bodies = [...new Set([...(BODIES[face.sk] || []), face.body])];
   ed.innerHTML = `<h3></h3><p class="hint">${T('Head of {name} ({code}); the body is one of the same size, because a head only fits the rig it was made for.', { name: esc(charLabel(face)), code: face.code })}</p>
-    <div class="flex" style="align-items:flex-start"><canvas id="portrait" width="192" height="192"></canvas><canvas id="portrait2" width="192" height="192" style="cursor:crosshair" ${files ? '' : 'hidden'}></canvas><canvas id="view3d" style="width:192px;height:192px" title="${esc(T('Drag to turn, wheel to zoom'))}"></canvas>
+    <div class="flex" style="align-items:flex-start"><canvas id="portrait" width="192" height="192"></canvas><canvas id="portrait2" width="192" height="192" style="cursor:crosshair" ${files ? '' : 'hidden'}></canvas><canvas id="view3d" ${face.pack ? 'hidden' : ''} style="width:192px;height:192px" title="${esc(T('Drag to turn, wheel to zoom'))}"></canvas>
     <fieldset style="flex:1"><legend>${T('Look')}</legend><div class="grid">
       <label>${T('Body')}</label><select id="body">${bodies.map(b => `<option value="${b}" ${b === p.body ? 'selected' : ''}>${esc(BODY_N(b))}${b === face.body ? ' ' + esc(T('(its own)')) : ''}</option>`).join('')}</select>
       <label>${T('Height')}</label><span class="flex"><input type="range" id="height" min="0.9" max="1.1" step="0.01" value="${p.height}"><span id="heightv"></span></span>
       <label>${T('Body skin')}</label><span class="flex"><label class="flex"><input type="checkbox" id="skinon" ${p.skin ? 'checked' : ''}>${T('own colour')}</label><input type="color" id="skin" value="${p.skin || '#e8b98f'}"><span class="hint">${T('The face keeps its own skin unless you recolour the head below.')}</span></span>
       ${face.pack && face.pack.hair ? `<label>${T('Hair colour')}</label><input type="color" id="packhair" value="${p.packHair || face.pack.hair}">` : ''}
-      <label>${T('Accessory')}</label><select id="acc"><option value="">${T('None (its own, if any)')}</option>${p.acc && !ACCNAME[p.acc] ? `<option value="${p.acc}" selected>${p.acc}</option>` : ''}${ACCS.map(a => `<option value="${a.id}" ${a.id === p.acc ? 'selected' : ''}>${esc(accName(a))} · ${esc(a.file)}${ACCNAME[a.id][3] === face.sk ? '' : ' · ' + esc(T('untested'))}</option>`).join('')}</select>
+      <label>${T('Accessory')}</label><select id="acc" ${accSlot(face) ? '' : `disabled title="${esc(T('This avatar has no free slot: its hair and glasses use the three the game has.'))}"`}><option value="">${T('None (its own, if any)')}</option>${p.acc && !ACCNAME[p.acc] ? `<option value="${p.acc}" selected>${p.acc}</option>` : ''}${ACCS.filter(a => !OWNACC.has(a.id) || ['c000101', face.sk].includes(ACCNAME[a.id][3])).map(a => `<option value="${a.id}" ${a.id === p.acc ? 'selected' : ''}>${esc(accName(a))} · ${esc(a.file)}${ACCNAME[a.id][3] === face.sk || OWNACC.has(a.id) ? '' : ' · ' + esc(T('untested'))}</option>`).join('')}</select>
     </div></fieldset></div>
     <fieldset ${files ? '' : 'hidden'}><legend>${T('Head colours')}</legend><div class="grid">
       <label>${T('Recolour the head')}</label><label class="flex"><input type="checkbox" id="l2on" ${p.look2 || !edit ? 'checked' : ''}><span class="hint">${T('A copy of the head with these colours (needs the head files: they are copied into the mod).')}</span></label>
@@ -235,6 +254,7 @@ function open(face, edit) {
       <label>${T('Stats (level 200)')}</label><span></span>
     </div>
     <div class="stats" id="stats">${STATS.map(s => `<label class="hint">${STN(s)}</label><input type="number" id="st_${s}" min="1" max="999" value="${statsOf(p)[s]}">`).join('')}</div>
+    <p class="hint">${T('The game adds a bonus for the position to these numbers. At level 200: GK Physical +10, Agility +13; DF Pressure +6, Physical +10, Intelligence +7; MF Technique +6, Control +10, Intelligence +7; FW Kick +13, Control +10.')}</p>
     <p class="hint">${T('Moves: leave them all empty to keep the card\'s. The 9th is the keshin / totem slot.')}</p>
     <div class="moves">${[...Array(9).keys()].map(i => { const m = p.moves[i], mv = m && MOVE.get(m[0]); return `<span class="hint">${i + 1}</span><span class="flex pick"><input id="mv${i}" type="search" autocomplete="off" value="${mv ? esc(moveName(mv)) + ' · ' + mv.k : m ? m[0] : ''}"><button type="button" class="drop" tabindex="-1" aria-label="${esc(T('Show the list'))}">▾</button></span>`; }).join('')}</div></fieldset>
     <fieldset><legend>${T('Texts')}</legend><div class="grid">
@@ -259,6 +279,7 @@ function open(face, edit) {
   };
   for (let i = 0; i < 9; i++) suggest($('#mv' + i), () => moveList(i), k => { const m = MOVE.get(k); if (m) $('#mv' + i).value = `${moveName(m)} · ${m.k}`; });
   pt(); $('#passive').addEventListener('input', pt); $('#voice').addEventListener('input', pt);
+  $('#acc').onchange = () => preview(face);
   $('#l2on').onchange = () => preview(face); if (!face.pack) paletteRows(face, p.look2);   // a pack has no palette: its colours are its cells
   $('#apply').onclick = () => save(face, edit); if (edit) $('#drop').onclick = () => drop(edit);
   preview(face); renderList(); renderChanges();
@@ -335,7 +356,7 @@ async function preview3d(face, l2, pal, token) {
   viewer.frame(mn.map((a, i) => (a + mx[i]) / 2), Math.max(...mx.map((a, i) => a - mn[i])) * 2);
 }
 async function preview(face) {
-  const token = ++previewToken, img = await iconOf(face.code), l2 = look2Of();
+  const token = ++previewToken, img = await iconOf(face.code, $('#acc') ? $('#acc').value : ''), l2 = look2Of();
   if (token !== previewToken || !$('#portrait')) return;
   drawInto($('#portrait'), img);
   if (!img) { const c = $('#portrait').getContext('2d'); c.fillStyle = '#93a0bb'; c.font = '13px Segoe UI'; c.fillText(T('no picture'), 60, 100); }
@@ -390,7 +411,7 @@ function renderChanges() {
   if (!state || !state.chars.length) { box.innerHTML = `<span class="hint">${T('None yet.')}</span>`; return; }
   for (const c of state.chars) {
     const f = BY.get(c.face), r = document.createElement('div'); r.className = 'row' + (cur && cur.edit === c ? ' on' : '');
-    const cv = document.createElement('canvas'); cv.className = 'ico'; cv.width = cv.height = 40; iconOf(c.face).then(img => drawInto(cv, img));
+    const cv = document.createElement('canvas'); cv.className = 'ico'; cv.width = cv.height = 40; iconOf(c.face, c.acc).then(img => drawInto(cv, img));
     const nm = document.createElement('span'); nm.textContent = c.name;
     const sm = document.createElement('small'); sm.textContent = T('head of {face} · card of {voice}{l2}', { face: charLabel(f), voice: charLabel(BY.get(c.voice)), l2: c.look2 ? ' · ' + T('recoloured') : '' });
     r.append(cv, nm, sm); box.append(r);
@@ -420,6 +441,17 @@ function zonePng(lab, w, h, pal, k) {
   const cv = new OffscreenCanvas(w, h); cv.getContext('2d').putImageData(new ImageData(d, w, h), 0, 0); return cv.convertToBlob({ type: 'image/png' });
 }
 async function rmEntry(parts) { try { await (await dirAt(parts.slice(0, -1))).removeEntry(parts.at(-1), { recursive: true }); } catch (e) { /* not there */ } }
+// The game asks a card for the kit's picture with a raised collar (…/uniform/<name>_01_l) for a character with one (col_12), in
+// every kit missing from chara_uniform_menu_resource; most outfits have no such picture and the card lost its shoulders. They are
+// added there as kits without a collar: the cards take the usual picture, the 3D model keeps its collar.
+// NOCOLLAR: [kits without it for the normal and tall bodies, kits without it only for the small and big ones]
+// shortcut: the kits of game 7.2.1, VRFW and VictoryRoadDeluxe 0.5.0; make data/no_collar.json again when they add kits
+function noCollarToml(chars) {
+  const collar = chars.filter(c => c.collar); if (!collar.length) return '';
+  const ids = [...NOCOLLAR[0], ...(collar.some(c => !/^body_(male|female|tall|tallfemale)$/.test(c.body)) ? NOCOLLAR[1] : [])];
+  return 'type = "VRFW.Game.TableEdit"\nschema = 1\ngame_path = "common/gamedata/menu/chara_uniform_menu_resource"\nlist = "m_CharaUniformMenuResourceList"\n# kits without a raised-collar card picture: the cards take the usual one\n'
+    + ids.map(id => `\n[[add]]\nid = ${hex32(id)}\nfrom = 0x55CB3260\ncells = {}\n`).join('');
+}
 async function generate(auto) {
   if (!root || $('#write').dataset.busy) return false;
   // nothing can be changed or clicked again until it ends: it takes a few seconds per head
@@ -428,12 +460,22 @@ async function generate(auto) {
   lock(true);
   try {
     await tell('Generating the mod…');
-    const files = {}, bins = {}, own = state.chars.filter(c => c.look2);
+    // a helmet (an accessory pack with a fit) needs the head's own copy too, its hair pressed inside: as a recoloured head without new colours
+    const worn = new Map(), fitOf = c => { const a = worn.get(c) || OWNACC.get(c.acc); return a && accSlot(BY.get(c.face) || {}) && a.fit; };
+    const list = state.chars.map(c => c.look2 || !fitOf(c) || (BY.get(c.face) || { pack: 1 }).pack ? c : { ...c, look2: { to: {} } });
+    // an avatar with a helmet: its files are copied under codes of its own, as other characters of the same avatar wear theirs unpressed
+    const packOf = c => {
+      const p = (BY.get(c.face) || {}).pack; if (!p || !fitOf(c)) return p;
+      const ids = new Map([[c.face, rowOf(c)], ...(p.exmesh || []).map((x, k) => [x.id, `h98${rowOf(c).slice(3)}${k}`])]);
+      return { ...JSON.parse([...ids].reduce((t, [a, b]) => t.replaceAll(a, b), JSON.stringify(p))), ids };
+    };
+    const files = {}, bins = {}, own = list.filter(c => c.look2);
     // characters saved before the voice had to have a card (VRFW would refuse them: «has no card»)
-    const nocard = state.chars.filter(c => !(BY.get(c.voice) || {}).card);
+    const nocard = list.filter(c => !(BY.get(c.voice) || {}).card);
     if (nocard.length) { status(T('Nothing was written: {names} take the voice and card of a character without a card. Open them and choose another one.', { names: nocard.map(c => '«' + c.name + '»').join(', ') }), 'err'); return false; }
-    const packs = state.chars.filter(c => !BY.has(c.face) || BY.get(c.face).pack);   // a pack is only known once the heads folder is read
-    const missing = [...own, ...packs].filter(c => !faces || !faces.has(c.face));
+    const packs = list.filter(c => !BY.has(c.face) || BY.get(c.face).pack);   // a pack is only known once the heads folder is read
+    const ownAcc = c => /^h\d{9}$/.test(c.acc || '');
+    const missing = list.filter(c => (own.includes(c) || packs.includes(c)) && !(faces && faces.has(c.face)) || ownAcc(c) && !OWNACC.has(c.acc));
     if (missing.length) { status(T('Connect the folder of the heads first: {names} have recoloured heads.', { names: missing.map(c => '«' + c.name + '»').join(', ') }), 'err'); return false; }
     const date = new Date().toISOString().slice(0, 10);
     state.filesRev = FILES_REV;
@@ -441,20 +483,31 @@ async function generate(auto) {
     let chars = `type = "VRFW.Character"\nschema = 3\nlanguage = "en"\n# made with the Custom Characters app: one [[add]] per character (its id and row are kept in saves: never changed)\n`;
     let looks = `type = "VRFW.Look"\nschema = 2\n# the menu portrait of each character without a recoloured head: a copy of its head's character's\n`, nLooks = 0;
     let scale = `type = "VRFW.Game.TableEdit"\nschema = 1\ngame_path = "common/gamedata/character/chara_scale"\nlist = "m_charaScaleList"\n# each character's height: its body's row times its own factor\n`, nScale = 0;
-    for (const c of state.chars) {
-      const row = rowOf(c), face = BY.get(c.face) || { code: c.face, body: c.body };
-      const skin = (c.look2 && c.look2.skin) || c.skin;
+    // an accessory pack is modelled for the normal rig: a head of another size, or with its eyes elsewhere, wears a copy of the model fitted to it
+    for (const c of list) {
+      const a = ownAcc(c) && accSlot(BY.get(c.face) || {}) && OWNACC.get(c.acc), group = Math.max(0, SKELS.indexOf((BY.get(c.face) || {}).sk)); if (!a || a.group) continue;
+      if (a.models) { if (group) worn.set(c, { ...a, id: `h98${rowOf(c).slice(3)}9`, group, model: a.models[group] }); continue; }   // a piece of the body: the pack has a model for each rig, nothing to fit
+      const at = async ext => { let d = a.dir; const ps = ['common', 'chr', ...a.model.replace(/g4md$/, ext).split('/')], n = ps.pop(); for (const p of ps) d = await d.getDirectoryHandle(p); return new Uint8Array(await (await (await d.getFileHandle(n)).getFile()).arrayBuffer()); };
+      const md = await at('g4md'), mg = await at('g4mg'), { meshes, eye } = await headShape(c.face).catch(() => ({ meshes: [], eye: null })), to = HEAD.place(meshes, eye, group, a, parseG4M(md.buffer, mg.buffer)), { scale, y0, y1, dz } = to;
+      if (!group && Math.abs(y1 - y0) < 0.001 && dz < 0.001 && scale.every(s => s < 1.005)) continue;
+      const id = `h98${rowOf(c).slice(3)}9`, fit = a.fit && { ...a.fit, centre: a.fit.centre.map((x, i) => (x - (i === 1 ? y0 : 0)) * scale[i] + (i === 1 ? y1 : 0)), radii: a.fit.radii.map((x, i) => x * scale[i]), size: scale[1] };
+      worn.set(c, { ...a, id, group, fit, model: a.model.replaceAll(a.id, id), ...HEAD.move(md, mg, to) });   // 9: the copies of a pack's own pieces end in 0 to 2
+    }
+    for (const c of list) {
+      const row = rowOf(c), face = { ...(BY.get(c.face) || { code: c.face, body: c.body }), pack: packOf(c) };
+      const skin = (c.look2 && c.look2.skin) || c.skin, slot = c.acc && accSlot(face);
       chars += `\n# ${c.name}: head of ${charLabel(face)} (${c.face}), card of ${charLabel(BY.get(c.voice))} (${c.voice})\n[[add]]\nid = "${idOf(c)}"\nrow = "${row}"\ntemplate = "${c.voice}"\norder = ${5000 + c.n}\n`
         + `name = { all = ${tstr(c.name)} }\nshort = { all = ${tstr(c.short)} }\nupper = { all = ${tstr(c.name.toUpperCase())} }\n` + (c.desc ? `description = { all = ${tstr(c.desc)} }\n` : '')
-        + `team = 0\n\n[add.base_row]\nteam_2 = 0\nteam_3 = "evt_belong_team_fantasy"  # the bank's «Fantasy» tab\n\n[add.new_model]\n`
+        + `team = 0\n\n[add.base_row]\nteam_2 = 0\nteam_3 = "evt_belong_team_fantasy"  # the bank's «Fantasy» tab\n`
+        // a row with its own name gets no bank from VRFW, and voice_bank 0 would mean one named like the new row: silent
+        + (OWNVOICE.has(c.voice) ? `voice_bank = "${c.voice}"\n` : '') + `\n[add.new_model]\n`
         + (face.pack ? `from = ${face.pack.from}  # avatar pack ${c.face}: the editor model it is built on\n` : `from = "${c.face}"  # the head's own model row: its rig and face motion\n`)
         // as the Fantasy's editor-made players: with its code VRFW knows the hair pieces and eyes the miximax recolours
         + (face.pack && face.pack.code ? `avatar_code = ${tstr(face.pack.code.replace(/\s+/g, '').match(/.{1,4}/g).join(' '))}\n` : '') + `[add.new_model.cells]\nbody = ${bodyValue(c.body)}\n`
-        + (face.pack ? Object.entries({ ...face.pack.cells, ...Object.fromEntries([...(face.pack.hairCells || []), 'col_17'].map(k => [k, 0])) }).filter(([k]) => !(skin && k === 'skin_color')).map(([k, v]) => `${k} = ${typeof v === 'string' && !/^0x[0-9A-F]+$/i.test(v) ? tstr(v) : v}\n`).join('') : '')
+        + (face.pack ? Object.entries({ ...face.pack.cells, ...Object.fromEntries([...(face.pack.hairCells || []), 'col_17'].map(k => [k, 0])) }).filter(([k]) => !(skin && k === 'skin_color') && k !== slot).map(([k, v]) => `${k} = ${typeof v === 'string' && !/^0x[0-9A-F]+$/i.test(v) ? tstr(v) : v}\n`).join('') : '')
         // hair and eye colour cells 0, as the Fantasy's editor-made players: a set colour cell kept the fringe (and the eyes) out of the
         // miximax recolour; the colours stay in the hair materials (packHair writes them there) and the face texture
-        // shortcut: a pack's head, hair and glasses take the exmesh cells, so its accessory is not written; give packs a free slot if one is wanted
-        + (skin ? `skin_color = "${skin.toUpperCase()}"\n` : '') + (c.acc && !face.pack ? `exmesh_1 = ${c.acc}\n` : '')
+        + (skin ? `skin_color = "${skin.toUpperCase()}"\n` : '') + (slot ? `${slot} = ${ownAcc(c) ? tstr((worn.get(c) || { id: c.acc }).id) : c.acc}\n` : '')
         + (c.look2 ? `head_mesh_path = "_face/${FACE_DIR}/${row}/${row}.g4md"  # Characters/Faces/${row}: a recoloured copy of ${c.face}\n` : '')
         + `\n[[add.cards]]\nid = "${idOf(c)}_card"\nfrom = "${c.voice}"\norder = ${5000 + c.n}\n` + (c.el ? `element = "${c.el}"\n` : '') + (c.pos ? `position = "${c.pos}"\n` : '')
         + `stats = { ${Object.entries(statsOf(c)).map(([s, v]) => `${s} = ${v}`).join(', ')} }\n`
@@ -475,12 +528,14 @@ async function generate(auto) {
       if (!c.look2 && !face.pack && pr) { looks += `\n[[VRFW.LookSprite]]\nface = "${row}"\nfrom = "${pr.code}"\n`; nLooks++; }
       if (c.height !== 1) { const big = /^body_(big|muscle)/.test(c.body); /* the game's own row draws these at 0.9 in the menus */ scale += `\n[[add]]\nid = ${hex32(HEAD.crc32(row))}  # ${row}\nfrom = ${bodyCrc(c.body)}\ncells = { ${['field', 'soccer', 'menu', 'menuLooksFirst', 'follower', 'addchara', 'rpgBattle', 'menuLooksVS'].map(k => `${k} = ${(c.height * (big && k.startsWith('menu') ? 0.9 : 1)).toFixed(3)}`).join(', ')} }\n`; nScale++; }
     }
-    files['Characters/characters.toml'] = state.chars.length ? chars : '';
+    files['Characters/characters.toml'] = list.length ? chars : '';
     files['Characters/characters.looks.toml'] = nLooks ? looks : '';
     // the packs' hair and glasses: their models and textures, as VRFW.LookExmesh (one per exmesh id, whichever character uses it)
-    const exm = new Map(); for (const c of packs) for (const x of (BY.get(c.face).pack.exmesh || [])) exm.set(x.id, x);
-    files['Characters/avatars.looks.toml'] = exm.size ? `type = "VRFW.Look"\n# the hair and glasses of the avatar packs\n` + [...exm.values()].map(x => `\n[[VRFW.LookExmesh]]\nid = ${tstr(x.id)}\nrows = [\n  [${tstr(x.model)}, ${tstr(x.tex)}, ${x.group || 0}],  # last cell: skeleton of the body (0 normal, 1 small, 2 tall)\n]\n`).join('') : '';
+    const exm = new Map(); for (const c of packs) for (const x of (packOf(c).exmesh || [])) exm.set(x.id, x);
+    const accs = [...new Set(list.filter(c => ownAcc(c) && accSlot(BY.get(c.face) || {})).map(c => c.acc))].map(id => OWNACC.get(id)); for (const x of [...accs, ...worn.values()]) exm.set(x.id, x);
+    files['Characters/avatars.looks.toml'] = exm.size ? `type = "VRFW.Look"\n# the hair and glasses of the avatar packs, and the accessory packs\n` + [...exm.values()].map(x => `\n[[VRFW.LookExmesh]]\nid = ${tstr(x.id)}\nrows = [\n  [${tstr(x.model)}, ${tstr(x.tex)}, ${x.group || 0}],  # last cell: skeleton of the body (0 normal, 1 small, 2 tall)\n]\n`).join('') : '';
     files['Characters/characters.scale.toml'] = nScale ? scale : '';
+    files['Characters/no_collar.toml'] = noCollarToml(packs.map(c => ({ collar: packOf(c).cells.col_12, body: c.body })));
     // the recoloured heads: the head files copied under the character's code, the face sheet / hair / portrait recoloured
     for (const [i, c] of own.entries()) {
       await tell('Generating {n} of {t}: {what}…', { n: i + 1, t: own.length, what: c.name });
@@ -492,23 +547,29 @@ async function generate(auto) {
       for (const e of G4TX.parse(t.bytes).ents) for (const k of ['10', '20', '30']) if (e.name.endsWith('_' + k)) { const img = G4TX.decodeEntry(t.bytes, e); if (img && k !== '30' && !zones[k]) zones[k] = await zonePng(HEAD.labelTexture(img.data, pal, k, img.w), img.w, img.h, pal, k); if (img) G4TX.replaceEntry(t.bytes, e, HEAD.recolorTexture(img.data, pal.filter(g => g.tex === k), to)); }
       const dir = `Characters/Faces/${row}`;
       if (zones['10']) bins[`Characters/Miximax/${row}_face.png`] = zones['10']; if (zones['20'] && mainHair(pal)) bins[`Characters/Miximax/${row}_hair.png`] = zones['20'];
-      bins[`${dir}/${row}.g4md`] = HEAD.copyG4md(md, c.face, row, t.names); bins[`${dir}/${row}.g4mg`] = mg; bins[`${dir}/${row}.g4tx`] = t.bytes;
+      bins[`${dir}/${row}.g4md`] = HEAD.copyG4md(md, c.face, row, t.names); bins[`${dir}/${row}.g4mg`] = fitOf(c) ? HEAD.fitHead(md, mg, fitOf(c)) : mg; bins[`${dir}/${row}.g4tx`] = t.bytes;
       files[`${dir}/game_file.toml`] = gameFileToml(`chr/_face/${FACE_DIR}/${row}`);
       if (pr && pr.bytes) { const p = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes; for (const e of G4TX.parse(p).ents) { const img = G4TX.decodeEntry(p, e); if (img) G4TX.replaceEntry(p, e, HEAD.recolorPortrait(img.data, img.w, img.h, pal, to, c.look2 && c.look2.fix || [], await portraitLab(c.face, img))); } bins[`Characters/Faces/face/${row}_l.g4tx`] = p; }
     }
-    // the avatar packs: their portrait under the character's code, their files copied as they are (one game folder each)
-    for (const c of packs) {
-      const row = rowOf(c), pr = await portraitOf(c.face); if (pr && pr.bytes) bins[`Characters/Faces/face/${row}_l.g4tx`] = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes;
+    // the avatar packs: their portrait under the character's code, their files copied as they are (one game folder each); the accessory packs (dir): only the files
+    for (const c of [...packs, ...accs]) {
+      if (!c.dir) { const row = rowOf(c), pr = await portraitOf(c.face, c.acc); if (pr && pr.bytes) bins[`Characters/Faces/face/${row}_l.g4tx`] = HEAD.copyG4tx(pr.bytes, pr.code, row).bytes; }
+      const ids = !c.dir && packOf(c).ids;
       const walk = async (d, path) => { for await (const [n, h] of d.entries()) {
         if (h.kind === 'directory') await walk(h, [...path, n]);
         else if (path.length > 2 && !path.includes('menu')) {   // common|dx11 / <game folder…> / file; the portrait is written above
-          const gp = path.slice(1).join('/'), dir = `Characters/Avatars/${path.at(-1)}`;
-          const b = new Uint8Array(await (await h.getFile()).arrayBuffer()), rel = [...path, n].join('/');
+          const id = path.at(-1), to = ids && ids.get(id) || id, gp = [...path.slice(1, -1), to].join('/'), dir = `Characters/Avatars/${to}`;
+          let b = new Uint8Array(await (await h.getFile()).arrayBuffer()); const rel = [...path, n].join('/');
           for (const m of c.packHair && BY.get(c.face).pack.hairMaterials || []) if (m.file === rel) { const dv = new DataView(b.buffer), hc = [1, 3, 5].map(k => parseInt(c.packHair.slice(k, k + 2), 16) / 255); m.scale.forEach((f, k) => dv.setFloat32(m.at + 4 * k, Math.min(1, hc[k] * f), true)); }
-          bins[`${dir}/${n}`] = b; bins[`${dir}/game_file.toml`] = gameFileToml(gp);   // bins: written after the Avatars folder is cleared
+          if (!c.dir && fitOf(c) && n.endsWith('.g4mg')) b = HEAD.fitHead(new Uint8Array(await (await (await d.getFileHandle(n.replace('.g4mg', '.g4md'))).getFile()).arrayBuffer()), b, fitOf(c));
+          bins[`${dir}/${n.replace(id, to)}`] = b; bins[`${dir}/game_file.toml`] = gameFileToml(gp);   // bins: written after the Avatars folder is cleared
         } } };
       // shortcut: two characters of one pack share its files, so the last one's hair colour wins for both; give each its own copy if that is wanted
-      const top = faces.get(c.face); for (const k of ['common', 'dx11']) { try { await walk(await top.getDirectoryHandle(k), [k]); } catch (e) { /* none */ } }
+      const top = c.dir || faces.get(c.face); for (const k of ['common', 'dx11']) { try { await walk(await top.getDirectoryHandle(k), [k]); } catch (e) { /* none */ } }
+    }
+    for (const { id, model, md, mg } of worn.values()) {   // the texture stays the pack's
+      if (!md) continue;   // one of the pack's own models, copied above
+      const dir = `Characters/Avatars/${id}`; bins[`${dir}/${id}.g4md`] = md; bins[`${dir}/${id}.g4mg`] = mg; bins[`${dir}/game_file.toml`] = gameFileToml(`chr/${model.split('/').slice(0, -1).join('/')}`);
     }
     if ([...own, ...packs].some(c => bins[`Characters/Faces/face/${rowOf(c)}_l.g4tx`])) files['Characters/Faces/face/game_file.toml'] = gameFileToml('menu/200_icon/10_icon_chr/face');
     const bad = tomlError(files); if (bad) { status(T('Nothing was written: {file} is not valid ({err}).', bad), 'err'); return false; }
@@ -522,7 +583,7 @@ async function generate(auto) {
       const fd = await d.getDirectoryHandle('face'), gone = []; for await (const [n] of fd.entries()) if (/_l\.g4tx$/.test(n) && !bins[`Characters/Faces/face/${n}`]) gone.push(n); for (const n of gone) await fd.removeEntry(n);
       if (!files['Characters/Faces/face/game_file.toml']) await d.removeEntry('face', { recursive: true }); } catch (e) { /* nothing there */ }
     writtenState.set(MOD, JSON.stringify(state));
-    if (auto) status(T('Mods folder connected.'), 'ok'); else status('✓ ' + T('Mod generated in mods\\{mod} with {n} character(s). Switch it on in the launcher; they are in the «Fantasy» tab of the bank.', { mod: MOD, n: state.chars.length }), 'ok');
+    if (auto) status(T('Mods folder connected.'), 'ok'); else status('✓ ' + T('Mod generated in mods\\{mod} with {n} character(s). Switch it on in the launcher; they are in the «Fantasy» tab of the bank.', { mod: MOD, n: list.length }), 'ok');
     return true;
   } catch (e) { console.error(e); status(T('Could not write: ') + e.message, 'err'); return false; } finally { lock(false); }
 }

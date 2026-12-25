@@ -1,7 +1,9 @@
 """Avatar code -> recipe (86 fields of chara_edit CHARA_EDIT_RECIPE_INFO), as nie.exe v7.2.1: the code (no spaces) in groups
 of 11 characters, each a base-64 number (code alphabet, first character highest) of 64 bits, put one after the other
 (first group highest); then AvatarCode.Unpack (RVA 0x984C0), LSB first: 16-bit check, 8-bit key, the rest XOR the key
-in every byte, 8-bit version, fields 85..0 with their bit widths."""
+in every byte, 8-bit version, fields 85..0 with their bit widths. The check is the high half of the CRC-32 of the fields,
+each + 1 (at most 255): the game and VRFW refuse a code whose check is wrong, so unpack raises ValueError."""
+import zlib
 from recipe import A, FIELDS
 
 def unpack(code):
@@ -20,6 +22,7 @@ def unpack(code):
     for i in range(85, -1, -1):
         n = FIELDS[i][2]
         rec[i] = B & ((1 << n) - 1); B >>= n
+    if zlib.crc32(bytes(min(v + 1, 255) for v in rec)) >> 16 != check: raise ValueError('wrong check')
     return ver, rec
 
 if __name__ == '__main__':

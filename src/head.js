@@ -84,20 +84,26 @@ function clusters(rgba, { minShare, chromatic, max, merge = 40, shade = true, mi
   }
   return out.filter(o => o.n >= minShare * n).slice(0, max).map(o => ({ rgb: o.rgb.map(Math.round), share: o.n / Math.max(1, n) }));
 }
+// the whites of the eyes in a face sheet's first cell: their box in pixels, or null
+function eyeWhites(d, W) {
+  const cw = W / 4, ch = d.length / 4 / W / 2; let x0 = cw, y0 = ch, x1 = 0, y1 = 0;
+  const rowN = new Int32Array(ch), white = i => Math.min(d[i], d[i + 1], d[i + 2]) > 222 && d[i + 3] > 127;
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (white(4 * (y * W + x))) rowN[y]++;
+  // the tallest band of rows with white (a tooth or a highlight is lower)
+  let band = null; for (let y = 0, a = -1; y <= ch; y++) { const on = y < ch && rowN[y] >= cw * 0.004; if (on && a < 0) a = y; if (!on && a >= 0) { if (!band || y - a > band[1] - band[0]) band = [a, y]; a = -1; } }
+  if (!band || band[1] - band[0] < ch * 0.03) return null;
+  for (let y = band[0]; y < band[1]; y++) for (let x = 0; x < cw; x++) if (white(4 * (y * W + x))) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return [x0, y0, x1, y1];
+}
 // the irises: the sheet's first cell has them where the whites of the eyes are, below the brows. Each flat colour there that is
 // not white, skin, a black line or the whites' shade is one: a grey iris (November) or one of a tone of the hair (Axel) too, which
 // the colours alone take for a white or a brow. Its darker and lighter tones go with it; another hue is an iris of its own.
 // box: where they are in each cell (parts of it), cols: the tones
 const isWhiteShade = c => { const [h, s, v] = hsv(...c); return (h > 215 && h < 265 && s > 0.15 && s < 0.45 && v > 0.6) || ((h > 290 || h < 20) && s > 0.1 && s < 0.26 && v > 0.65); };   // 8c8cc2, be9ea1 in most sheets
 function irises(d, W, skin) {
-  const cw = W / 4, ch = d.length / 4 / W / 2; let x0 = cw, y0 = ch, x1 = 0, y1 = 0;
-  const rowN = new Int32Array(ch), white = i => Math.min(d[i], d[i + 1], d[i + 2]) > 222;
+  const cw = W / 4, ch = d.length / 4 / W / 2;
   if (skin && hsv(...skin.rgb)[1] < 0.1) return [];   // a mask or a white face: its whites say nothing
-  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (white(4 * (y * W + x))) rowN[y]++;
-  // the tallest band of rows with white (a tooth or a highlight is lower)
-  let band = null; for (let y = 0, a = -1; y <= ch; y++) { const on = y < ch && rowN[y] >= cw * 0.004; if (on && a < 0) a = y; if (!on && a >= 0) { if (!band || y - a > band[1] - band[0]) band = [a, y]; a = -1; } }
-  if (!band || band[1] - band[0] < ch * 0.03) return [];
-  for (let y = band[0]; y < band[1]; y++) for (let x = 0; x < cw; x++) if (white(4 * (y * W + x))) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const box = eyeWhites(d, W); if (!box) return []; let [x0, y0, x1, y1] = box;
   const px = cw * 0.02, py = ch * 0.02; x0 = Math.max(0, x0 - px); x1 = Math.min(cw - 1, x1 + px); y0 = Math.max(0, y0 - py); y1 = Math.min(ch - 1, y1 + py);
   const m = new Map();
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const i = 4 * (y * W + x), k = (d[i] >> 3) << 10 | (d[i + 1] >> 3) << 5 | d[i + 2] >> 3, e = m.get(k) || { n: 0, in: 0, r: 0, g: 0, b: 0 };
@@ -390,7 +396,84 @@ function portraitLabels(meshes, tex, groups, img) {
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const rx = Math.floor((x - best.tx) / best.sc), ry = Math.floor((y - best.ty) / best.sc); if (rx >= 0 && ry >= 0 && rx < R && ry < R) out[y * W + x] = L[ry * R + rx]; }
   return out;
 }
-return { crc32, copyG4tx, copyG4md, palette, follows, labelTexture, faceUv, portraitLabels, recolorTexture, recolorPortrait };
+// a head's or hair's g4mg with every vertex kept inside a helmet, so nothing sticks out of it. fit (accessory.json, metres in model
+// space): the ellipsoid's centre and radii; below: under its centre too (a full-face helmet), else only what the brim covers
+function fitHead(md, mg, { centre, radii, below, size = 1 }) {
+  const m = new DataView(md.buffer, md.byteOffset, md.byteLength), out = Uint8Array.from(mg), g = new DataView(out.buffer);
+  const soft = n => n > 0.85 ? 0.85 + 0.15 * (1 - Math.exp((0.85 - n) / 0.15)) : n;   // the last 15 % holds all that was outside: the locks keep their order
+  for (let k = 0; k < m.getUint16(0x20, true); k++) {
+    const e = 0xA0 + k * 0x50, first = m.getUint32(e, true), n = m.getUint32(e + 8, true), stride = m.getUint8(e + 0x3E);
+    for (let v = 0; v < n; v++) {
+      const o = first + v * stride, q = centre.map((c, i) => (g.getFloat32(o + 4 * i, true) - c) / radii[i]);
+      if (q[1] >= 0) { const l = Math.hypot(...q), s = l ? soft(l) / l : 1; q.forEach((x, i) => { q[i] = x * s; }); }
+      else {
+        const l = Math.hypot(q[0], q[2]), room = Math.max(Math.sqrt(Math.max(1 - q[1] * q[1], 0)), 0.78), w = below ? 1 : Math.min(Math.max((q[1] * radii[1] / size + 0.035) / 0.025, 0), 1);
+        const s = l ? 1 + (soft(l / room) * room / l - 1) * w : 1; q[0] *= s; q[2] *= s;
+      }
+      q.forEach((x, i) => g.setFloat32(o + 4 * i, centre[i] + x * radii[i], true));
+    }
+  }
+  return out;
+}
+// where a head's eyes are (metres in model space): [the bottom, the middle] of the whites on its face sheet, found on its face meshes. null: no whites
+function eyesAt(meshes, { data, w, h }) {
+  const box = eyeWhites(data, w); if (!box) return null;
+  const out = [box[3], (box[1] + box[3]) / 2].map(row => { const at = [0.25, 0.75].map(k => {
+    const u = (box[0] + (box[2] - box[0]) * k) / w, v = row / h; let y = null, least = Infinity;   // the smallest triangle on the sheet is the face's: the others are stretched over all of it
+    for (const m of meshes) if (m.part === '_10') { const [su, sv] = faceUv(m), P = i => [m.uv[2 * i] * su - u, m.uv[2 * i + 1] * sv - v];
+      for (let i = 0; i < m.idx.length; i += 3) {
+        const t = [...m.idx.subarray(i, i + 3)], [a, b, c] = t.map(P), q = [b[0] * c[1] - b[1] * c[0], c[0] * a[1] - c[1] * a[0], a[0] * b[1] - a[1] * b[0]], s = q[0] + q[1] + q[2];
+        if (s && Math.abs(s) < least && q.every(x => x / s >= 0)) { least = Math.abs(s); y = t.reduce((n, j, k) => n + m.pos[3 * j + 1] * q[k] / s, 0); }
+      } }
+    return y; }).filter(y => y !== null);
+  return at.length ? at.reduce((a, b) => a + b) / at.length : null; });
+  return out.includes(null) ? null : out;
+}
+// where an accessory modelled for the normal rig goes on a head: { scale, y0, y1, dz }, for move(). Each rig (0 normal, 1 small, 2 tall,
+// 3 big) has its heads at a height of its own. The model already clears a face of 120 mm (half its width at the eyes), 136 mm (depth)
+// and 100 mm (eyes to chin): a bigger one makes it grow, and dz brings it forward where the face would still come through it
+const EYES = [1.3715, 1.02, 1.612, 1.907];
+// meshes seen from the front: at(x, y) = the z of their nearest surface (-1: nothing there), on a grid of 2 mm
+function frontOf(meshes, y0, put = p => p) {
+  const N = 400, Z = new Float32Array(N * N).fill(-1);
+  for (const m of meshes) for (let i = 0; i < m.idx.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => { const j = 3 * m.idx[i + k], p = put([m.pos[j], m.pos[j + 1], m.pos[j + 2]]); return [p[0] / 0.002 + N / 2, (p[1] - y0) / 0.002, p[2]]; }), s = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]); if (!s) continue;
+    for (let y = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]))); y <= Math.min(N - 1, Math.max(a[1], b[1], c[1])); y++) for (let x = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]))); x <= Math.min(N - 1, Math.max(a[0], b[0], c[0])); x++) {
+      const u = ((b[0] - x) * (c[1] - y) - (c[0] - x) * (b[1] - y)) / s, v = ((c[0] - x) * (a[1] - y) - (a[0] - x) * (c[1] - y)) / s; if (u >= 0 && v >= 0 && u + v <= 1) Z[y * N + x] = Math.max(Z[y * N + x], u * a[2] + v * b[2] + (1 - u - v) * c[2]); }
+  }
+  return (x, y) => { const c = Math.round(x / 0.002) + N / 2, r = Math.round((y - y0) / 0.002); return c < 0 || r < 0 || c >= N || r >= N ? -1 : Z[r * N + c]; };
+}
+function place(meshes, eye, group, { eyes, fit }, acc) {
+  const low = EYES[group] - 0.3, at = frontOf(meshes.filter(m => m.part === '_10'), low), [e, mid] = eye || [EYES[group], EYES[group] + (group === 3 ? 0.04 : 0.025)], row = [...Array(400).keys()].map(k => (k - 200) * 0.002);
+  const depth = Math.max(...row.map(x => at(x, e))), half = Math.max(0, ...row.filter(x => at(x, e) > 0.3 * depth).map(Math.abs));
+  let chin = 0; while (chin < 0.3 && [-0.01, 0, 0.01].some(x => at(x, e - chin) > 0.3 * depth)) chin += 0.002;
+  const sx = Math.max(1, half / 0.12), sz = Math.max(1, depth / 0.136), scale = [sx, Math.max(1, Math.min(chin / 0.1, 1.3 * sx)), sz];
+  const above = acc.every(m => m.pos.every((y, i) => i % 3 !== 1 || y > EYES[0] + 0.03));   // horns, a hard hat: nothing of it over the face
+  // glasses go by the bottom of the eyes; what covers the face by their middle (its own are at 1.3965); the rest by the head
+  const [y0, y1] = eyes ? [eyes, e] : !fit && !above && group ? [1.3965, mid] : [EYES[0], group === 3 ? e : EYES[group]];
+  if (group === 3 && !meshes.length) return { scale: [1.7, 1.7, 1.5], y0, y1, dz: 0 };   // no files of that head: the usual big one
+  if (group === 3) { const all = frontOf(meshes, low); let top = 0.5; while (top > 0.1 && ![-0.5, 0.5].some(k => all(k * half, e + top) > -1)) top -= 0.002;
+    // big heads can be flat: horns go by the crown; a hard hat hides the hair, so it goes by the face too; a mask keeps under the crown
+    if (above) scale[1] = Math.max(1.1, Math.min(top / 0.25, fit ? (sx + sz) / 2 : Infinity)); else if (!fit) scale[1] = Math.max(1, Math.min(scale[1], (top + e - mid) / 0.1)); }
+  let dz = 0, down = 0;
+  if (group === 3 && fit && !above) down = Math.min(0.02 * scale[1], Math.max(0, chin - 0.088 * scale[1]));   // a helmet over the whole head goes down to the chin (its own rim is 88 mm under the eyes)
+  if (!fit) { const on = frontOf(acc, low, p => [p[0] * scale[0], (p[1] - y0) * scale[1] + y1, p[2] * scale[2]]);
+    for (const x of row) if (Math.abs(x) < 0.75 * half) for (let y = e - chin; y < (group ? mid : e) + 0.04 * scale[1]; y += 0.002) { const z = on(x, y); if (z > 0.3 * depth) dz = Math.max(dz, at(x, y) - z); } }
+  return { scale, y0, y1: y1 - down, dz };
+}
+// a model { md, mg } moved to that place: its vertices, its normals (they follow the scale) and its boxes (centre, half size)
+function move(md, mg, { scale, y0, y1, dz }) {
+  const m0 = Uint8Array.from(md), m = new DataView(m0.buffer), out = Uint8Array.from(mg), g = new DataView(out.buffer);
+  const put = (d, o) => [0, y0, 0].forEach((c, i) => d.setFloat32(o + 4 * i, (d.getFloat32(o + 4 * i, true) - c) * scale[i] + [0, y1, dz][i], true));
+  const box = o => { put(m, o); scale.forEach((s, i) => m.setFloat32(o + 16 + 4 * i, m.getFloat32(o + 16 + 4 * i, true) * s, true)); };
+  box(0x30);
+  for (let k = 0; k < m.getUint16(0x20, true); k++) { const e = 0xA0 + k * 0x50; box(e + 0x10); for (let v = 0; v < m.getUint32(e + 8, true); v++) {
+    const o = m.getUint32(e, true) + v * m.getUint8(e + 0x3E); put(g, o);
+    if (scale.some(s => s !== scale[0])) for (const [at, p] of [[12, -1], [20, -1], [28, 1]]) { const n = scale.map((s, i) => g.getInt16(o + at + 2 * i, true) * s ** p), l = Math.hypot(...n) || 1; n.forEach((x, i) => g.setInt16(o + at + 2 * i, Math.round(x / l * 32767), true)); }
+  } }
+  return { md: m0, mg: out };
+}
+return { crc32, copyG4tx, copyG4md, fitHead, eyesAt, place, move, palette, follows, labelTexture, faceUv, portraitLabels, recolorTexture, recolorPortrait };
 })();
 if (typeof module !== 'undefined') module.exports = { HEAD };
 

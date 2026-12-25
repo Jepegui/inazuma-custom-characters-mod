@@ -23,6 +23,8 @@ while ($true) {
       if (-not (Test-Path (Join-Path $d.FullName 'mod.toml'))) { continue }
       $link = Join-Path $game $d.Name
       $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+      # a link to anywhere else (the app folder was moved or replaced) would show the launcher no mod, or an old one: made again
+      if ($item.LinkType -eq 'Junction' -and "$($item.Target)" -ne $d.FullName) { cmd /c rmdir "$link"; $item = $null }
       if (-not $item) {
         try { New-Item -ItemType Junction -Path $link -Target $d.FullName -ErrorAction Stop | Out-Null; $lines += "linked $($d.Name)" }
         catch { $lines += "error $($d.Name) $($_.Exception.Message)" }
